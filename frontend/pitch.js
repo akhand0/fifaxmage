@@ -462,6 +462,188 @@ const PitchRenderer = (() => {
   let playPhase = 0;          // 0=buildup, 1=midfield, 2=attack, 3=shot/cross, 4=reset
   let lastEventTime = 0;
 
+  // ── Event-driven animation state (synced with commentary) ──
+  let activeEvent = null;       // current event type: 'kickoff','settle','chance','press','intensity','halftime','secondhalf','subs','attack','nerves','stoppage','fulltime'
+  let eventStartTime = 0;       // when the event started
+  let eventDuration = 0;        // how long the event animation lasts (ms)
+  let shotSequenceActive = false;  // true during goal/chance shot animation
+  let shotPhase = 0;            // 0=rush, 1=shoot, 2=celebrate/reset
+  let shotTargetX = 0;
+  let shotTargetY = 0;
+
+  // Trigger a commentary-synced event on the pitch
+  function triggerSimEvent(eventType) {
+    const now = performance.now();
+    activeEvent = eventType;
+    eventStartTime = now;
+
+    switch (eventType) {
+      case 'kickoff':
+        // Ball at center, players at base positions
+        eventDuration = 2000;
+        playPhase = 0;
+        break;
+
+      case 'settle':
+        // Calm buildup play
+        eventDuration = 3000;
+        playPhase = 0;
+        break;
+
+      case 'chance':
+        // Rush toward goal — trigger a shot sequence
+        eventDuration = 3500;
+        shotSequenceActive = true;
+        shotPhase = 0;
+        shotTargetX = W - 3; // opponent goal
+        shotTargetY = H / 2 + (Math.random() - 0.5) * 10;
+        // Force ball to an attacker
+        _forceBallToZone('att', now);
+        break;
+
+      case 'press':
+        // High press — shift all home players forward
+        eventDuration = 3000;
+        _shiftFormation(8, 0); // push 8 units right
+        playPhase = 1;
+        break;
+
+      case 'intensity':
+        // Fast passing in midfield
+        eventDuration = 3000;
+        playPhase = 2;
+        // Quick passes
+        dwellUntil = 0;
+        passTarget = null;
+        break;
+
+      case 'halftime':
+        // Players drift to center, ball at center spot
+        eventDuration = 3000;
+        _resetToCenter(now);
+        break;
+
+      case 'secondhalf':
+        // Fresh energy — players back to positions, faster movement
+        eventDuration = 2500;
+        _restoreFormation();
+        playPhase = 0;
+        break;
+
+      case 'subs':
+        // Brief pause, then resume
+        eventDuration = 2000;
+        playPhase = 1;
+        break;
+
+      case 'attack':
+        // All-out attack — push everyone forward
+        eventDuration = 4000;
+        _shiftFormation(12, 0);
+        playPhase = 2;
+        // Trigger a shot attempt mid-event
+        setTimeout(() => {
+          if (simRunning && activeEvent === 'attack') {
+            shotSequenceActive = true;
+            shotPhase = 0;
+            shotTargetX = W - 3;
+            shotTargetY = H / 2 + (Math.random() - 0.5) * 14;
+            _forceBallToZone('att', performance.now());
+          }
+        }, 2000);
+        break;
+
+      case 'nerves':
+        // Tight play, ball mostly in midfield
+        eventDuration = 3000;
+        _restoreFormation();
+        playPhase = 1;
+        break;
+
+      case 'stoppage':
+        // Last-gasp drama — one more shot sequence
+        eventDuration = 3500;
+        shotSequenceActive = true;
+        shotPhase = 0;
+        shotTargetX = W - 3;
+        shotTargetY = H / 2 + (Math.random() - 0.5) * 8;
+        _forceBallToZone('att', now);
+        break;
+
+      case 'fulltime':
+        // Players slow down, ball at center
+        eventDuration = 3000;
+        _resetToCenter(now);
+        break;
+
+      default:
+        eventDuration = 2000;
+        break;
+    }
+  }
+
+  // Helper: force ball to a player in a specific zone
+  function _forceBallToZone(zone, now) {
+    const candidates = simPlayers.filter(p => !p.isOpp && classifyPlayerZone(p.baseX, false) === zone);
+    if (candidates.length === 0) return;
+    const target = candidates[Math.floor(Math.random() * candidates.length)];
+
+    if (possessor) {
+      passFromX = possessor.curX;
+      passFromY = possessor.curY;
+    } else {
+      passFromX = parseFloat(simBall?.getAttribute('cx') || W / 2);
+      passFromY = parseFloat(simBall?.getAttribute('cy') || H / 2);
+    }
+
+    passTarget = target;
+    passToX = target.curX;
+    passToY = target.curY;
+
+    const dx = passToX - passFromX;
+    const dy = passToY - passFromY;
+    const dist = Math.hypot(dx, dy);
+    const arcAmount = (Math.random() - 0.5) * Math.min(dist * 0.2, 5);
+    passMidX = (passFromX + passToX) / 2 + (dist > 0 ? (-dy / dist) * arcAmount : 0);
+    passMidY = (passFromY + passToY) / 2 + (dist > 0 ? (dx / dist) * arcAmount : 0);
+
+    passDuration = Math.max(250, (dist / 50) * 1000);
+    passStartTime = now;
+    dwellUntil = 0;
+  }
+
+  // Helper: shift all home player base positions by dx, dy
+  function _shiftFormation(dx, dy) {
+    simPlayers.forEach(p => {
+      if (!p.isOpp) {
+        p.shiftX = dx;
+        p.shiftY = dy;
+      }
+    });
+  }
+
+  // Helper: restore original formation positions
+  function _restoreFormation() {
+    simPlayers.forEach(p => {
+      p.shiftX = 0;
+      p.shiftY = 0;
+    });
+  }
+
+  // Helper: move everyone toward center (halftime/fulltime)
+  function _resetToCenter(now) {
+    dwellUntil = now + 3000;
+    possessor = null;
+    passTarget = null;
+    passStartTime = 0;
+    _restoreFormation();
+    // Pull players toward center
+    simPlayers.forEach(p => {
+      p.shiftX = (W / 2 - p.baseX) * 0.3;
+      p.shiftY = (H / 2 - p.baseY) * 0.2;
+    });
+  }
+
   // Player zone classification for pass sequencing
   function classifyPlayerZone(bx, isOpp) {
     if (isOpp) return 'opp';
@@ -663,6 +845,7 @@ const PitchRenderer = (() => {
         driftPhase: Math.random() * Math.PI * 2,
         driftSpeed: 0.4 + Math.random() * 0.4,
         driftRange: i === 0 ? 1.5 : 2.5 + Math.random() * 1.5,
+        shiftX: 0, shiftY: 0,
       });
     });
 
@@ -685,6 +868,7 @@ const PitchRenderer = (() => {
         driftPhase: Math.random() * Math.PI * 2,
         driftSpeed: 0.3 + Math.random() * 0.3,
         driftRange: i === 0 ? 1.2 : 2 + Math.random() * 1.5,
+        shiftX: 0, shiftY: 0,
       });
     });
 
@@ -714,38 +898,68 @@ const PitchRenderer = (() => {
     const now = performance.now();
     const elapsed = (now - simStartTime) / 1000;
 
+    // ── Event expiry ──
+    if (activeEvent && eventStartTime > 0 && (now - eventStartTime) > eventDuration) {
+      // Event ended — restore normal state
+      if (activeEvent === 'press' || activeEvent === 'attack') {
+        _restoreFormation();
+      }
+      shotSequenceActive = false;
+      shotPhase = 0;
+      activeEvent = null;
+    }
+
+    // ── Drift speed multiplier based on event ──
+    let driftMult = 1.0;
+    if (activeEvent === 'halftime' || activeEvent === 'fulltime') driftMult = 0.3;
+    else if (activeEvent === 'intensity' || activeEvent === 'attack') driftMult = 1.6;
+    else if (activeEvent === 'nerves') driftMult = 0.7;
+    else if (activeEvent === 'secondhalf') driftMult = 1.3;
+
     // ── 1. Natural player drift (all players) ──
     simPlayers.forEach((p) => {
       const t = elapsed;
-      const dx = Math.sin(t * p.driftSpeed + p.driftPhase) * p.driftRange;
-      const dy = Math.cos(t * p.driftSpeed * 0.7 + p.driftPhase * 1.3) * p.driftRange * 0.6;
+      const speed = p.driftSpeed * driftMult;
+      const range = p.driftRange * (activeEvent === 'halftime' || activeEvent === 'fulltime' ? 0.4 : 1.0);
 
-      let targetX = p.baseX + dx;
-      let targetY = p.baseY + dy;
+      const dx = Math.sin(t * speed + p.driftPhase) * range;
+      const dy = Math.cos(t * speed * 0.7 + p.driftPhase * 1.3) * range * 0.6;
+
+      // Apply formation shift from events
+      const shiftX = p.shiftX || 0;
+      const shiftY = p.shiftY || 0;
+
+      let targetX = p.baseX + shiftX + dx;
+      let targetY = p.baseY + shiftY + dy;
 
       // Opponent pressing: nearest opponent shifts toward ball
       if (p.isOpp && simBall) {
-        const ballX = parseFloat(simBall.getAttribute('cx'));
-        const ballY = parseFloat(simBall.getAttribute('cy'));
-        const distToBall = Math.hypot(p.baseX - ballX, p.baseY - ballY);
+        const bx = parseFloat(simBall.getAttribute('cx'));
+        const by = parseFloat(simBall.getAttribute('cy'));
+        const distToBall = Math.hypot(p.baseX - bx, p.baseY - by);
 
         if (distToBall < 25) {
           const pullStrength = Math.max(0, 1 - distToBall / 25) * 4;
-          targetX += (ballX - p.baseX) * pullStrength * 0.15;
-          targetY += (ballY - p.baseY) * pullStrength * 0.15;
+          targetX += (bx - p.baseX) * pullStrength * 0.15;
+          targetY += (by - p.baseY) * pullStrength * 0.15;
+        }
+
+        // During 'attack' events, opponents drop back
+        if (activeEvent === 'attack' || activeEvent === 'stoppage') {
+          targetX += 5; // shift toward own goal
         }
       }
 
-      // Possessor: slight pull toward ball position
+      // Possessor: stay near ball
       if (!p.isOpp && possessor === p && dwellUntil > now) {
-        // Stay near ball
         targetX = p.curX;
         targetY = p.curY;
       }
 
-      // Smooth interpolation toward target
-      p.curX += (targetX - p.curX) * 0.04;
-      p.curY += (targetY - p.curY) * 0.04;
+      // Smooth interpolation — faster during intense events
+      const lerpRate = (activeEvent === 'intensity' || activeEvent === 'attack') ? 0.06 : 0.04;
+      p.curX += (targetX - p.curX) * lerpRate;
+      p.curY += (targetY - p.curY) * lerpRate;
 
       // Clamp to pitch
       p.curX = Math.max(2, Math.min(W - 2, p.curX));
@@ -759,48 +973,111 @@ const PitchRenderer = (() => {
       }
     });
 
-    // ── 2. Ball logic: dwell → pass → arrive → dwell ──
+    // ── 2. Ball logic ──
     let ballX, ballY;
 
-    if (dwellUntil > now && possessor) {
-      // Ball is being held by possessor — stick to player
-      ballX = possessor.curX;
-      ballY = possessor.curY;
+    // Shot sequence overrides normal passing
+    if (shotSequenceActive && possessor) {
+      const shotElapsed = now - eventStartTime;
 
-    } else if (passTarget && passStartTime > 0) {
-      // Ball is in flight
-      const passElapsed = now - passStartTime;
-      const t = Math.min(passElapsed / passDuration, 1);
-
-      // Ease-in-out cubic for smooth acceleration/deceleration
-      const eased = t < 0.5
-        ? 4 * t * t * t
-        : 1 - Math.pow(-2 * t + 2, 3) / 2;
-
-      // Quadratic Bezier: P = (1-t)²·P0 + 2(1-t)t·Pmid + t²·P1
-      const mt = 1 - eased;
-      ballX = mt * mt * passFromX + 2 * mt * eased * passMidX + eased * eased * passToX;
-      ballY = mt * mt * passFromY + 2 * mt * eased * passMidY + eased * eased * passToY;
-
-      if (t >= 1) {
-        // Pass arrived — receiver now has the ball
-        possessor = passTarget;
-        passTarget = null;
-        passStartTime = 0;
-
-        // Dwell: hold the ball for a short time before next pass
-        const dwellTime = 400 + Math.random() * 800; // 0.4-1.2 seconds
-        dwellUntil = now + dwellTime;
-
-        ballX = possessor.curX;
-        ballY = possessor.curY;
+      if (shotPhase === 0) {
+        // Phase 0: rush — ball is with attacker, waiting for pass to arrive
+        if (!passTarget && dwellUntil < now) {
+          // Attacker has the ball — now shoot toward goal!
+          shotPhase = 1;
+          passFromX = possessor.curX;
+          passFromY = possessor.curY;
+          passToX = shotTargetX;
+          passToY = shotTargetY;
+          // Slight curve on shot
+          const sdx = passToX - passFromX;
+          const sdy = passToY - passFromY;
+          const sdist = Math.hypot(sdx, sdy);
+          passMidX = (passFromX + passToX) / 2 + (sdist > 0 ? (-sdy / sdist) * (Math.random() * 4 - 2) : 0);
+          passMidY = (passFromY + passToY) / 2 + (sdist > 0 ? (sdx / sdist) * (Math.random() * 4 - 2) : 0);
+          passDuration = 500 + Math.random() * 300; // fast shot
+          passStartTime = now;
+          passTarget = { curX: shotTargetX, curY: shotTargetY, isOpp: true }; // dummy target
+        }
+        // Otherwise ball is being passed to attacker — let normal pass logic handle it
+        ballX = null; // fall through to normal logic
       }
 
-    } else {
-      // No active pass and dwell is over — initiate a new pass
-      initiatePass(now);
-      ballX = possessor ? possessor.curX : W / 2;
-      ballY = possessor ? possessor.curY : H / 2;
+      if (shotPhase === 1) {
+        // Phase 1: ball flying toward goal
+        if (passStartTime > 0) {
+          const pt = Math.min((now - passStartTime) / passDuration, 1);
+          const eased = pt < 0.5 ? 4 * pt * pt * pt : 1 - Math.pow(-2 * pt + 2, 3) / 2;
+          const mt = 1 - eased;
+          ballX = mt * mt * passFromX + 2 * mt * eased * passMidX + eased * eased * passToX;
+          ballY = mt * mt * passFromY + 2 * mt * eased * passMidY + eased * eased * passToY;
+
+          if (pt >= 1) {
+            shotPhase = 2;
+            // Ball near goal — brief pause then reset
+            dwellUntil = now + 1200;
+            passTarget = null;
+            passStartTime = 0;
+            ballX = shotTargetX;
+            ballY = shotTargetY;
+          }
+        }
+      }
+
+      if (shotPhase === 2) {
+        // Phase 2: ball at/near goal, pause before reset
+        ballX = shotTargetX;
+        ballY = shotTargetY;
+        if (dwellUntil < now) {
+          // Reset: ball back to center, shot sequence over
+          shotSequenceActive = false;
+          shotPhase = 0;
+          possessor = null;
+          passTarget = null;
+          passStartTime = 0;
+          dwellUntil = now + 500;
+          if (simBall) {
+            simBall.setAttribute('cx', W / 2);
+            simBall.setAttribute('cy', H / 2);
+          }
+          ballX = W / 2;
+          ballY = H / 2;
+        }
+      }
+    }
+
+    // Normal passing logic (if not overridden by shot)
+    if (ballX == null) {
+      if (dwellUntil > now && possessor) {
+        ballX = possessor.curX;
+        ballY = possessor.curY;
+
+      } else if (passTarget && passStartTime > 0) {
+        const passElapsed = now - passStartTime;
+        const t = Math.min(passElapsed / passDuration, 1);
+        const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        const mt = 1 - eased;
+        ballX = mt * mt * passFromX + 2 * mt * eased * passMidX + eased * eased * passToX;
+        ballY = mt * mt * passFromY + 2 * mt * eased * passMidY + eased * eased * passToY;
+
+        if (t >= 1) {
+          possessor = passTarget;
+          passTarget = null;
+          passStartTime = 0;
+          // Dwell time varies by event
+          let dwellTime = 400 + Math.random() * 800;
+          if (activeEvent === 'intensity') dwellTime = 200 + Math.random() * 300;
+          else if (activeEvent === 'halftime' || activeEvent === 'fulltime') dwellTime = 1500 + Math.random() * 1000;
+          dwellUntil = now + dwellTime;
+          ballX = possessor.curX;
+          ballY = possessor.curY;
+        }
+
+      } else {
+        initiatePass(now);
+        ballX = possessor ? possessor.curX : W / 2;
+        ballY = possessor ? possessor.curY : H / 2;
+      }
     }
 
     // Clamp ball to pitch
@@ -829,6 +1106,9 @@ const PitchRenderer = (() => {
     }
     possessor = null;
     passTarget = null;
+    activeEvent = null;
+    shotSequenceActive = false;
+    shotPhase = 0;
   }
 
   return {
@@ -839,5 +1119,6 @@ const PitchRenderer = (() => {
     FORMATIONS,
     startSimAnimation,
     stopSimAnimation,
+    triggerSimEvent,
   };
 })();

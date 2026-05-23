@@ -537,20 +537,20 @@ const App = (() => {
 
   // ── Simulation Commentary Lines ──
   const SIM_COMMENTS = [
-    { min: 0,  text: '⚡ Kick-off! The simulation begins…' },
-    { min: 5,  text: '🔄 Teams adjusting to the new tactical setup…' },
-    { min: 10, text: '📐 Formation is settling in, players finding space' },
-    { min: 18, text: '⚽ First real chance of the match!' },
-    { min: 25, text: '🎯 Pressing triggers a turnover in the final third' },
-    { min: 32, text: '🔥 Intensity building as both sides create chances' },
-    { min: 40, text: '⏱️ Approaching half-time, tension on the pitch' },
-    { min: 45, text: '📋 Half-time! Managers making tactical adjustments' },
-    { min: 52, text: '🏃 Second half underway — fresh energy from both sides' },
-    { min: 60, text: '🔄 Substitutions are making an impact' },
-    { min: 70, text: '💪 Late push — all-out attack incoming' },
-    { min: 80, text: '⏰ Final 10 minutes — nerves are shredding' },
-    { min: 88, text: '🔚 Stoppage time approaching, last-gasp drama…' },
-    { min: 93, text: '🏁 Full time! Computing final result…' },
+    { min: 0,  text: '⚡ Kick-off! The simulation begins…',              event: 'kickoff' },
+    { min: 5,  text: '🔄 Teams adjusting to the new tactical setup…',    event: 'settle' },
+    { min: 10, text: '📐 Formation is settling in, players finding space', event: 'settle' },
+    { min: 18, text: '⚽ First real chance of the match!',                event: 'chance' },
+    { min: 25, text: '🎯 Pressing triggers a turnover in the final third', event: 'press' },
+    { min: 32, text: '🔥 Intensity building as both sides create chances', event: 'intensity' },
+    { min: 40, text: '⏱️ Approaching half-time, tension on the pitch',   event: 'nerves' },
+    { min: 45, text: '📋 Half-time! Managers making tactical adjustments', event: 'halftime' },
+    { min: 52, text: '🏃 Second half underway — fresh energy from both sides', event: 'secondhalf' },
+    { min: 60, text: '🔄 Substitutions are making an impact',            event: 'subs' },
+    { min: 70, text: '💪 Late push — all-out attack incoming',           event: 'attack' },
+    { min: 80, text: '⏰ Final 10 minutes — nerves are shredding',       event: 'nerves' },
+    { min: 88, text: '🔚 Stoppage time approaching, last-gasp drama…',  event: 'stoppage' },
+    { min: 93, text: '🏁 Full time! Computing final result…',            event: 'fulltime' },
   ];
 
   function startSimOverlay(minute, isResume = false) {
@@ -620,9 +620,14 @@ const App = (() => {
       // Update minute display
       $('sim-minute-display').textContent = `${currentMin}'`;
 
-      // Show commentary based on simulated minute
+      // Show commentary based on simulated minute and trigger pitch events
       while (commentIndex < SIM_COMMENTS.length && SIM_COMMENTS[commentIndex].min <= currentMin) {
-        addSimComment(SIM_COMMENTS[commentIndex].text);
+        const comment = SIM_COMMENTS[commentIndex];
+        addSimComment(comment.text);
+        // Sync pitch animation with commentary event
+        if (comment.event) {
+          PitchRenderer.triggerSimEvent(comment.event);
+        }
         commentIndex++;
       }
 
