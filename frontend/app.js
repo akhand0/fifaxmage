@@ -1,0 +1,897 @@
+/* =====================================================
+   FIFAxMage — Main Application Logic
+   ===================================================== */
+
+const App = (() => {
+  const API_BASE = '';
+
+  // State
+  let matches = [];
+  let selectedMatch = null;
+  let matchState = null;
+  let selectedTeamSide = 'home';
+  let subCount = 1;
+  let activeCompetition = 'WC2026';  // 'WC2026' = local data, others = live from ES
+  let liveCompetitions = [];
+
+  // Team colors
+  const TEAM_COLORS = {
+    'USA':          { primary: '#002868', alt: '#BF0A30' },
+    'Mexico':       { primary: '#006847', alt: '#CE1126' },
+    'South Africa': { primary: '#007749', alt: '#FFB81C' },
+    'Paraguay':     { primary: '#DA121A', alt: '#0038A8' },
+    'Brazil':       { primary: '#FFDF00', alt: '#009739' },
+    'Morocco':      { primary: '#006233', alt: '#C1272D' },
+    'Netherlands':  { primary: '#FF6600', alt: '#FFFFFF' },
+    'Japan':        { primary: '#002868', alt: '#BC002D' },
+    'Spain':        { primary: '#AA151B', alt: '#F1BF00' },
+    'Cape Verde':   { primary: '#003893', alt: '#CF2027' },
+    'France':       { primary: '#002395', alt: '#EF4135' },
+    'Senegal':      { primary: '#00853F', alt: '#FDEF42' },
+    'Argentina':    { primary: '#75AADB', alt: '#FFFFFF' },
+    'Algeria':      { primary: '#006233', alt: '#FFFFFF' },
+    'England':      { primary: '#FFFFFF', alt: '#CF081F' },
+    'Croatia':      { primary: '#FF0000', alt: '#171796' },
+  };
+
+  const TEAM_FLAGS = {
+    'USA': '\u{1F1FA}\u{1F1F8}', 'Mexico': '\u{1F1F2}\u{1F1FD}',
+    'South Africa': '\u{1F1FF}\u{1F1E6}', 'Paraguay': '\u{1F1F5}\u{1F1FE}',
+    'Brazil': '\u{1F1E7}\u{1F1F7}', 'Morocco': '\u{1F1F2}\u{1F1E6}',
+    'Netherlands': '\u{1F1F3}\u{1F1F1}', 'Japan': '\u{1F1EF}\u{1F1F5}',
+    'Spain': '\u{1F1EA}\u{1F1F8}', 'Cape Verde': '\u{1F1E8}\u{1F1FB}',
+    'France': '\u{1F1EB}\u{1F1F7}', 'Senegal': '\u{1F1F8}\u{1F1F3}',
+    'Argentina': '\u{1F1E6}\u{1F1F7}', 'Algeria': '\u{1F1E9}\u{1F1FF}',
+    'England': '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}',
+    'Croatia': '\u{1F1ED}\u{1F1F7}',
+  };
+
+  const STYLE_LABELS = [
+    'Ultra Defensive', 'Defensive', 'Balanced', 'Attacking', 'Ultra Attacking'
+  ];
+
+  // DOM refs
+  const $ = (id) => document.getElementById(id);
+
+  // Competition metadata
+  const COMP_META = {
+    WC2026: { name: 'World Cup 2026', icon: '🏆', local: true },
+    WC:     { name: 'World Cup', icon: '🌍' },
+    CL:     { name: 'Champions League', icon: '⭐' },
+    PL:     { name: 'Premier League', icon: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
+    PD:     { name: 'La Liga', icon: '🇪🇸' },
+    BL1:    { name: 'Bundesliga', icon: '🇩🇪' },
+    SA:     { name: 'Serie A', icon: '🇮🇹' },
+    FL1:    { name: 'Ligue 1', icon: '🇫🇷' },
+    EC:     { name: 'Euro Championship', icon: '🇪🇺' },
+    BSA:    { name: 'Brasileirão', icon: '🇧🇷' },
+    DED:    { name: 'Eredivisie', icon: '🇳🇱' },
+    PPL:    { name: 'Primeira Liga', icon: '🇵🇹' },
+    ELC:    { name: 'Championship', icon: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
+  };
+
+  // ── Init ──
+  async function init() {
+    initParticles();
+    await loadLiveCompetitions();
+    renderCompetitionPills();
+    await loadMatches();
+    bindEvents();
+  }
+
+  // ── Load available live competitions from ES ──
+  async function loadLiveCompetitions() {
+    try {
+      const res = await fetch(`${API_BASE}/api/live/competitions`);
+      const data = await res.json();
+      liveCompetitions = data.competitions || [];
+    } catch (err) {
+      console.log('No live competitions available:', err);
+      liveCompetitions = [];
+    }
+  }
+
+  // ── Render competition pills ──
+  function renderCompetitionPills() {
+    const container = $('competition-pills');
+    container.innerHTML = '';
+
+    // WC2026 pill (always present — local data)
+    const wc2026 = document.createElement('button');
+    wc2026.className = `comp-pill ${activeCompetition === 'WC2026' ? 'active' : ''}`;
+    wc2026.dataset.comp = 'WC2026';
+    wc2026.innerHTML = `<span class="comp-pill-icon">🏆</span> World Cup 2026`;
+    wc2026.addEventListener('click', () => switchCompetition('WC2026'));
+    container.appendChild(wc2026);
+
+    // Live competition pills from ES
+    liveCompetitions.forEach((comp) => {
+      const meta = COMP_META[comp.code] || { name: comp.name, icon: '⚽' };
+      const pill = document.createElement('button');
+      pill.className = `comp-pill ${activeCompetition === comp.code ? 'active' : ''}`;
+      pill.dataset.comp = comp.code;
+      pill.innerHTML = `
+        <span class="comp-pill-icon">${meta.icon}</span> ${meta.name}
+        <span class="pill-count">${comp.match_count}</span>
+      `;
+      pill.addEventListener('click', () => switchCompetition(comp.code));
+      container.appendChild(pill);
+    });
+  }
+
+  // ── Switch competition ──
+  async function switchCompetition(code) {
+    activeCompetition = code;
+    renderCompetitionPills();
+    await loadMatches();
+  }
+
+  // ── Load matches ──
+  async function loadMatches() {
+    const grid = $('match-grid');
+    grid.innerHTML = '<div class="skeleton-card"></div><div class="skeleton-card"></div><div class="skeleton-card"></div>';
+
+    try {
+      if (activeCompetition === 'WC2026') {
+        // Local World Cup 2026 data
+        const res = await fetch(`${API_BASE}/api/matches`);
+        const data = await res.json();
+        matches = data.matches || [];
+        renderMatchGrid();
+        $('live-extra').classList.add('hidden');
+      } else {
+        // Live data from Elasticsearch
+        const res = await fetch(`${API_BASE}/api/live/matches/${activeCompetition}`);
+        const data = await res.json();
+        matches = data.matches || [];
+        renderLiveMatchGrid();
+        await loadLiveExtra();
+      }
+    } catch (err) {
+      console.error('Failed to load matches:', err);
+      grid.innerHTML = '<p style="color:var(--accent-red)">Failed to load matches. Is the server running?</p>';
+    }
+  }
+
+  // ── Load standings + scorers for live competition ──
+  async function loadLiveExtra() {
+    const extraSection = $('live-extra');
+    extraSection.classList.remove('hidden');
+
+    // Standings
+    try {
+      const res = await fetch(`${API_BASE}/api/live/standings/${activeCompetition}`);
+      const data = await res.json();
+      renderStandings(data.standings || []);
+    } catch (err) {
+      $('standings-table').innerHTML = '<p style="color:var(--text-muted)">No standings data</p>';
+    }
+
+    // Scorers
+    try {
+      const res = await fetch(`${API_BASE}/api/live/scorers/${activeCompetition}`);
+      const data = await res.json();
+      renderScorers(data.scorers || []);
+    } catch (err) {
+      $('scorers-list').innerHTML = '<p style="color:var(--text-muted)">No scorer data</p>';
+    }
+  }
+
+  // ── Render standings table ──
+  function renderStandings(standings) {
+    const container = $('standings-table');
+    if (!standings.length) {
+      container.innerHTML = '<p style="color:var(--text-muted)">No standings available. Hit "Refresh Live" to crawl.</p>';
+      return;
+    }
+
+    let html = `<table>
+      <thead><tr>
+        <th class="num">#</th><th>Team</th>
+        <th class="num">P</th><th class="num">W</th><th class="num">D</th><th class="num">L</th>
+        <th class="num">GF</th><th class="num">GA</th><th class="num">GD</th><th class="num">Pts</th>
+      </tr></thead><tbody>`;
+
+    standings.forEach((s) => {
+      const gd = s.goal_difference >= 0 ? `+${s.goal_difference}` : s.goal_difference;
+      html += `<tr>
+        <td class="num pos-cell">${s.position}</td>
+        <td class="team-cell">${s.team}</td>
+        <td class="num">${s.played}</td><td class="num">${s.won}</td>
+        <td class="num">${s.draw}</td><td class="num">${s.lost}</td>
+        <td class="num">${s.goals_for}</td><td class="num">${s.goals_against}</td>
+        <td class="num">${gd}</td><td class="pts-cell">${s.points}</td>
+      </tr>`;
+    });
+
+    html += '</tbody></table>';
+    container.innerHTML = html;
+  }
+
+  // ── Render top scorers ──
+  function renderScorers(scorers) {
+    const container = $('scorers-list');
+    if (!scorers.length) {
+      container.innerHTML = '<p style="color:var(--text-muted)">No scorer data available. Hit "Refresh Live" to crawl.</p>';
+      return;
+    }
+
+    container.innerHTML = '';
+    scorers.forEach((s) => {
+      const row = document.createElement('div');
+      row.className = 'scorer-row';
+      row.innerHTML = `
+        <span class="scorer-rank ${s.rank <= 3 ? 'top-3' : ''}">${s.rank}</span>
+        <div class="scorer-info">
+          <div class="scorer-name">${s.player_name}</div>
+          <div class="scorer-team">${s.team}</div>
+        </div>
+        <div class="scorer-stats">
+          <span class="stat-goals">${s.goals} G</span>
+          <span class="stat-assists">${s.assists ?? 0} A</span>
+        </div>
+      `;
+      container.appendChild(row);
+    });
+  }
+
+  // ── Render live match cards (from ES) ──
+  function renderLiveMatchGrid() {
+    const grid = $('match-grid');
+    grid.innerHTML = '';
+
+    if (!matches.length) {
+      grid.innerHTML = '<p style="color:var(--text-muted)">No matches found. Hit "Refresh Live" to crawl this competition.</p>';
+      return;
+    }
+
+    // Sort: live first, then by date descending
+    const sorted = [...matches].sort((a, b) => {
+      const statusOrder = { IN_PLAY: 0, PAUSED: 1, LIVE: 2, TIMED: 3, SCHEDULED: 4, FINISHED: 5 };
+      const oa = statusOrder[a.status] ?? 9;
+      const ob = statusOrder[b.status] ?? 9;
+      if (oa !== ob) return oa - ob;
+      return (b.utc_date || '').localeCompare(a.utc_date || '');
+    });
+
+    sorted.forEach((m) => {
+      const card = document.createElement('div');
+      card.className = 'match-card';
+
+      const statusClass = ['IN_PLAY', 'PAUSED', 'LIVE'].includes(m.status) ? 'status-live'
+        : m.status === 'FINISHED' ? 'status-finished' : 'status-scheduled';
+
+      const statusLabel = m.status === 'IN_PLAY' ? 'LIVE' : m.status;
+      const score = m.home_score != null ? `${m.home_score} - ${m.away_score}` : 'vs';
+      const matchDate = m.utc_date ? formatDate(m.utc_date.split('T')[0]) : '';
+
+      card.innerHTML = `
+        <div class="match-card-top">
+          <span class="match-status ${statusClass}">${statusLabel}</span>
+          <span class="match-date">${matchDate}</span>
+        </div>
+        <div class="match-teams">
+          <div class="team-info">
+            <span class="team-name">${m.home_team}</span>
+          </div>
+          <span class="match-score">${score}</span>
+          <div class="team-info">
+            <span class="team-name">${m.away_team}</span>
+          </div>
+        </div>
+        <div class="match-venue">${m.venue || m.competition || ''}</div>
+      `;
+      grid.appendChild(card);
+    });
+  }
+
+  // ── Render match cards ──
+  function renderMatchGrid() {
+    const grid = $('match-grid');
+    grid.innerHTML = '';
+
+    matches.forEach((m) => {
+      const homeFlag = TEAM_FLAGS[m.home_team] || '';
+      const awayFlag = TEAM_FLAGS[m.away_team] || '';
+
+      const card = document.createElement('div');
+      card.className = 'match-card';
+      card.dataset.matchId = m.id;
+      card.innerHTML = `
+        <div class="match-card-top">
+          <span class="match-group">Group ${m.group}</span>
+          <span class="match-date">${formatDate(m.date)}</span>
+        </div>
+        <div class="match-teams">
+          <div class="team-info">
+            <span class="team-flag">${homeFlag}</span>
+            <span class="team-name">${m.home_team}</span>
+          </div>
+          <span class="match-score">${m.home_score} - ${m.away_score}</span>
+          <div class="team-info">
+            <span class="team-flag">${awayFlag}</span>
+            <span class="team-name">${m.away_team}</span>
+          </div>
+        </div>
+        <div class="match-venue">${m.venue}</div>
+      `;
+      card.addEventListener('click', () => selectMatch(m.id));
+      grid.appendChild(card);
+    });
+  }
+
+  // ── Select match ──
+  async function selectMatch(matchId) {
+    try {
+      const res = await fetch(`${API_BASE}/api/matches/${matchId}`);
+      selectedMatch = await res.json();
+    } catch (err) {
+      console.error('Failed to load match details:', err);
+      return;
+    }
+
+    $('competition-section').classList.add('hidden');
+    $('tactical-board').classList.remove('hidden');
+    $('results-section').classList.add('hidden');
+
+    $('tactical-match-title').textContent =
+      `${selectedMatch.home_team} ${selectedMatch.home_score}-${selectedMatch.away_score} ${selectedMatch.away_team}`;
+
+    selectedTeamSide = 'home';
+    subCount = 1;
+
+    renderTeamTabs();
+    initPitch();
+    resetControls();
+    updateMatchState(0);
+    $('tactical-board').scrollIntoView({ behavior: 'smooth' });
+  }
+
+  // ── Team tabs ──
+  function renderTeamTabs() {
+    const container = $('team-selector-tabs');
+    container.innerHTML = '';
+
+    ['home', 'away'].forEach((side) => {
+      const team = selectedMatch[`${side}_team`];
+      const btn = document.createElement('button');
+      btn.className = `team-tab ${side === selectedTeamSide ? 'active' : ''}`;
+      btn.textContent = team;
+      btn.addEventListener('click', () => {
+        selectedTeamSide = side;
+        renderTeamTabs();
+        resetControls();
+        const minute = parseInt($('minute-slider').value, 10);
+        updateMatchState(minute);
+        renderPitchFormation();
+      });
+      container.appendChild(btn);
+    });
+  }
+
+  // ── Pitch ──
+  function initPitch() {
+    PitchRenderer.init('pitch-svg-container');
+    renderPitchFormation();
+  }
+
+  function renderPitchFormation() {
+    const formation = $('formation-select').value;
+    const lineup = selectedMatch[`${selectedTeamSide}_lineup`];
+    const team = selectedMatch[`${selectedTeamSide}_team`];
+    const colors = TEAM_COLORS[team] || { primary: '#42a5f5', alt: '#ff9800' };
+
+    PitchRenderer.renderFormation(formation, lineup, colors.primary, colors.alt);
+    $('current-formation-badge').textContent = formation;
+  }
+
+  // ── Controls ──
+  function resetControls() {
+    const formation = selectedMatch[`${selectedTeamSide}_formation`];
+    $('formation-select').value = formation;
+    $('current-formation-badge').textContent = formation;
+
+    $('style-slider').value = 50;
+    $('style-value-label').textContent = 'Balanced';
+
+    document.querySelectorAll('.tactics-grid input[type="checkbox"]').forEach((cb) => {
+      cb.checked = false;
+    });
+
+    // Reset substitutions
+    const subsContainer = $('substitutions-container');
+    subsContainer.innerHTML = '';
+    subCount = 0;
+    addSubstitutionRow();
+  }
+
+  // ── Minute slider / match state ──
+  async function updateMatchState(minute) {
+    $('minute-value').textContent = `${minute}'`;
+
+    if (!selectedMatch) return;
+
+    try {
+      const res = await fetch(`${API_BASE}/api/matches/${selectedMatch.id}/state/${minute}`);
+      matchState = await res.json();
+      renderMatchStatePanel();
+      populateSubSelects();
+    } catch (err) {
+      console.error('Failed to load match state:', err);
+    }
+  }
+
+  function renderMatchStatePanel() {
+    if (!matchState) return;
+
+    const stateEl = $('match-state');
+    const { current_score, home_team, away_team, recent_events } = matchState;
+
+    let html = `<div class="state-score">${home_team} ${current_score.home} - ${current_score.away} ${away_team}</div>`;
+
+    if (recent_events && recent_events.length > 0) {
+      recent_events.forEach((e) => {
+        const icon = getEventIcon(e.type);
+        html += `<div class="event-item">${icon} <strong>${e.minute}'</strong> ${e.description || e.type}</div>`;
+      });
+    }
+
+    stateEl.innerHTML = html;
+  }
+
+  // ── Substitution rows ──
+  function addSubstitutionRow() {
+    if (subCount >= 5) return;
+    subCount++;
+
+    const container = $('substitutions-container');
+    const row = document.createElement('div');
+    row.className = 'sub-row';
+    row.innerHTML = `
+      <div class="sub-field">
+        <label>OUT</label>
+        <select id="sub-out-${subCount}" class="styled-select sub-select"><option value="">-- Select --</option></select>
+      </div>
+      <span class="sub-arrow">→</span>
+      <div class="sub-field">
+        <label>IN</label>
+        <select id="sub-in-${subCount}" class="styled-select sub-select"><option value="">-- Select --</option></select>
+      </div>
+    `;
+    container.appendChild(row);
+    populateSubSelects();
+  }
+
+  function populateSubSelects() {
+    if (!matchState) return;
+
+    const side = selectedTeamSide;
+    const onPitch = matchState[`${side}_players_on_pitch`] || [];
+    const bench = matchState[`${side}_bench_available`] || [];
+
+    for (let i = 1; i <= subCount; i++) {
+      const outSel = $(`sub-out-${i}`);
+      const inSel = $(`sub-in-${i}`);
+      if (!outSel || !inSel) continue;
+
+      const prevOut = outSel.value;
+      const prevIn = inSel.value;
+
+      outSel.innerHTML = '<option value="">-- Select --</option>';
+      onPitch.forEach((name) => {
+        outSel.innerHTML += `<option value="${name}">${name}</option>`;
+      });
+      if (prevOut) outSel.value = prevOut;
+
+      inSel.innerHTML = '<option value="">-- Select --</option>';
+      bench.forEach((p) => {
+        const name = p.name || p;
+        inSel.innerHTML += `<option value="${name}">${name}</option>`;
+      });
+      if (prevIn) inSel.value = prevIn;
+    }
+  }
+
+  // ── Gather tactical changes ──
+  function gatherChanges() {
+    const formation = $('formation-select').value;
+    const origFormation = selectedMatch[`${selectedTeamSide}_formation`];
+
+    const subs = [];
+    for (let i = 1; i <= subCount; i++) {
+      const out = $(`sub-out-${i}`)?.value;
+      const inp = $(`sub-in-${i}`)?.value;
+      if (out && inp) subs.push({ out, in: inp });
+    }
+
+    const styleVal = parseInt($('style-slider').value, 10);
+    let style = 'balanced';
+    if (styleVal <= 12) style = 'ultra_defensive';
+    else if (styleVal <= 37) style = 'defensive';
+    else if (styleVal <= 62) style = 'balanced';
+    else if (styleVal <= 87) style = 'attacking';
+    else style = 'ultra_attacking';
+
+    const instructions = [];
+    document.querySelectorAll('.tactics-grid input:checked').forEach((cb) => {
+      instructions.push(cb.value);
+    });
+
+    return {
+      formation: formation !== origFormation ? formation : undefined,
+      substitutions: subs.length > 0 ? subs : undefined,
+      style: style !== 'balanced' ? style : undefined,
+      instructions: instructions.length > 0 ? instructions : undefined,
+    };
+  }
+
+  // ── Simulation Commentary Lines ──
+  const SIM_COMMENTS = [
+    { min: 0,  text: '⚡ Kick-off! The simulation begins…' },
+    { min: 5,  text: '🔄 Teams adjusting to the new tactical setup…' },
+    { min: 10, text: '📐 Formation is settling in, players finding space' },
+    { min: 18, text: '⚽ First real chance of the match!' },
+    { min: 25, text: '🎯 Pressing triggers a turnover in the final third' },
+    { min: 32, text: '🔥 Intensity building as both sides create chances' },
+    { min: 40, text: '⏱️ Approaching half-time, tension on the pitch' },
+    { min: 45, text: '📋 Half-time! Managers making tactical adjustments' },
+    { min: 52, text: '🏃 Second half underway — fresh energy from both sides' },
+    { min: 60, text: '🔄 Substitutions are making an impact' },
+    { min: 70, text: '💪 Late push — all-out attack incoming' },
+    { min: 80, text: '⏰ Final 10 minutes — nerves are shredding' },
+    { min: 88, text: '🔚 Stoppage time approaching, last-gasp drama…' },
+    { min: 93, text: '🏁 Full time! Computing final result…' },
+  ];
+
+  function startSimOverlay(minute) {
+    const overlay = $('sim-overlay');
+    overlay.classList.remove('hidden');
+
+    // Set team names
+    $('sim-home-name').textContent = selectedMatch.home_team;
+    $('sim-away-name').textContent = selectedMatch.away_team;
+    $('sim-live-score').textContent = `${selectedMatch.home_score} - ${selectedMatch.away_score}`;
+
+    // Reset progress + commentary
+    $('sim-progress-fill').style.width = '0%';
+    $('sim-commentary').innerHTML = '<p class="sim-comment active">⚡ Simulation starting…</p>';
+
+    // Get current formation + lineup for the selected team side
+    const formation = $('formation-select').value;
+    const lineup = selectedMatch[`${selectedTeamSide}_lineup`];
+    const teamName = selectedMatch[`${selectedTeamSide}_team`];
+    const colors = TEAM_COLORS[teamName] || { primary: '#42a5f5', alt: '#ff9800' };
+
+    // Start the animated pitch
+    PitchRenderer.startSimAnimation(
+      'sim-pitch-container',
+      formation,
+      lineup,
+      colors.primary,
+      colors.alt,
+    );
+
+    // Animate the progress bar and commentary over ~12 seconds
+    const totalDuration = 12000; // 12 seconds
+    const simStart = performance.now();
+    let commentIndex = 0;
+
+    function tickSim() {
+      const elapsed = performance.now() - simStart;
+      const progress = Math.min(elapsed / totalDuration, 1);
+      const currentMin = Math.floor(minute + (90 - minute) * progress);
+
+      // Update progress bar
+      $('sim-progress-fill').style.width = `${progress * 100}%`;
+
+      // Update minute display
+      $('sim-minute-display').textContent = `${currentMin}'`;
+
+      // Show commentary based on simulated minute
+      while (commentIndex < SIM_COMMENTS.length && SIM_COMMENTS[commentIndex].min <= currentMin) {
+        addSimComment(SIM_COMMENTS[commentIndex].text);
+        commentIndex++;
+      }
+
+      if (progress < 1) {
+        requestAnimationFrame(tickSim);
+      }
+    }
+
+    requestAnimationFrame(tickSim);
+  }
+
+  function addSimComment(text) {
+    const container = $('sim-commentary');
+    // Remove active class from previous
+    const prev = container.querySelector('.sim-comment.active');
+    if (prev) prev.classList.remove('active');
+
+    const p = document.createElement('p');
+    p.className = 'sim-comment active';
+    if (text.includes('⚽') || text.includes('GOAL')) p.classList.add('goal');
+    if (text.includes('🟨') || text.includes('card')) p.classList.add('card');
+    p.textContent = text;
+    container.appendChild(p);
+
+    // Keep only last 3 comments visible
+    const comments = container.querySelectorAll('.sim-comment');
+    if (comments.length > 3) {
+      comments[0].remove();
+    }
+
+    container.scrollTop = container.scrollHeight;
+  }
+
+  function stopSimOverlay() {
+    PitchRenderer.stopSimAnimation();
+    $('sim-overlay').classList.add('hidden');
+  }
+
+  // ── Simulate ──
+  async function simulate() {
+    const minute = parseInt($('minute-slider').value, 10);
+    const team = selectedMatch[`${selectedTeamSide}_team`];
+    const changes = gatherChanges();
+
+    if (!changes.formation && !changes.substitutions && !changes.style && !changes.instructions) {
+      alert('Make at least one tactical change before simulating!');
+      return;
+    }
+
+    // Show animated simulation overlay
+    startSimOverlay(minute);
+
+    try {
+      const res = await fetch(`${API_BASE}/api/simulate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          match_id: selectedMatch.id,
+          minute,
+          team,
+          changes: {
+            formation: changes.formation || selectedMatch[`${selectedTeamSide}_formation`],
+            substitutions: changes.substitutions || [],
+            style: changes.style || 'balanced',
+            instructions: changes.instructions || [],
+          },
+        }),
+      });
+
+      const data = await res.json();
+
+      // Keep the animation running for at least 5 seconds for visual effect
+      const minDisplayTime = 5000;
+      const elapsed = performance.now() - (parseFloat($('sim-progress-fill').style.width) > 0 ? performance.now() - minDisplayTime : performance.now());
+      const remaining = Math.max(0, minDisplayTime - elapsed);
+
+      await new Promise(r => setTimeout(r, remaining));
+      stopSimOverlay();
+
+      if (data.success) {
+        showResults(data, minute);
+      } else {
+        alert('Simulation failed: ' + (data.detail || 'Unknown error'));
+      }
+    } catch (err) {
+      stopSimOverlay();
+      console.error('Simulation error:', err);
+      alert('Simulation failed. Check the console for details.');
+    }
+  }
+
+  // ── Show results ──
+  function showResults(data, minute) {
+    $('tactical-board').classList.add('hidden');
+    $('results-section').classList.remove('hidden');
+    $('results-section').scrollIntoView({ behavior: 'smooth' });
+
+    const sim = data.simulation?.simulation || data.simulation || {};
+    const realFinal = {
+      home: selectedMatch.home_score,
+      away: selectedMatch.away_score,
+    };
+    const simFinal = sim.simulated_final_score || realFinal;
+
+    // Score comparison
+    $('reality-score').innerHTML = `
+      <div class="score-line">
+        <span class="score-teamname">${selectedMatch.home_team}</span>
+        <span class="score-num">${realFinal.home}</span>
+      </div>
+      <div class="score-line">
+        <span class="score-teamname">${selectedMatch.away_team}</span>
+        <span class="score-num">${realFinal.away}</span>
+      </div>
+    `;
+
+    $('simulated-score').innerHTML = `
+      <div class="score-line">
+        <span class="score-teamname">${selectedMatch.home_team}</span>
+        <span class="score-num">${simFinal.home}</span>
+      </div>
+      <div class="score-line">
+        <span class="score-teamname">${selectedMatch.away_team}</span>
+        <span class="score-num">${simFinal.away}</span>
+      </div>
+    `;
+
+    // Timeline
+    const realEvents = (selectedMatch.events || []).filter(
+      (e) => e.minute > minute && ['goal', 'yellow_card', 'red_card', 'substitution'].includes(e.type)
+    );
+    const simEvents = (sim.simulated_events || []).filter(
+      (e) => ['goal', 'yellow_card', 'red_card', 'substitution', 'chance'].includes(e.type)
+    );
+
+    TimelineRenderer.init('timeline-wrapper');
+    TimelineRenderer.renderTimeline(realEvents, simEvents, minute);
+
+    // Narrative
+    const narrative = data.narrative || sim.impact_analysis || 'No analysis available.';
+    const narrativeEl = $('ai-narrative');
+
+    // Strip JSON blocks for display
+    let displayText = narrative.replace(/```json[\s\S]*?```/g, '').trim();
+    narrativeEl.innerHTML = formatMarkdown(displayText);
+  }
+
+  // ── Bind events ──
+  function bindEvents() {
+    $('back-to-matches').addEventListener('click', () => {
+      $('tactical-board').classList.add('hidden');
+      $('results-section').classList.add('hidden');
+      $('competition-section').classList.remove('hidden');
+      selectedMatch = null;
+    });
+
+    // Refresh live data
+    $('refresh-live-btn').addEventListener('click', async () => {
+      const btn = $('refresh-live-btn');
+      btn.classList.add('loading');
+
+      const comp = activeCompetition === 'WC2026' ? 'WC' : activeCompetition;
+      try {
+        const res = await fetch(`${API_BASE}/api/crawl/${comp}`, { method: 'POST' });
+        const data = await res.json();
+        console.log('Crawl result:', data);
+
+        // Reload competitions and matches
+        await loadLiveCompetitions();
+        renderCompetitionPills();
+
+        // If we were on WC2026 and just crawled WC, switch to WC
+        if (activeCompetition === 'WC2026' && comp === 'WC') {
+          activeCompetition = 'WC';
+          renderCompetitionPills();
+        }
+        await loadMatches();
+      } catch (err) {
+        console.error('Crawl failed:', err);
+        alert('Crawl failed. Check the console for details.');
+      }
+      btn.classList.remove('loading');
+    });
+
+    let minuteDebounce = null;
+    $('minute-slider').addEventListener('input', (e) => {
+      const val = parseInt(e.target.value, 10);
+      $('minute-value').textContent = `${val}'`;
+      clearTimeout(minuteDebounce);
+      minuteDebounce = setTimeout(() => updateMatchState(val), 200);
+    });
+
+    $('formation-select').addEventListener('change', () => {
+      const formation = $('formation-select').value;
+      const lineup = selectedMatch[`${selectedTeamSide}_lineup`];
+      const team = selectedMatch[`${selectedTeamSide}_team`];
+      const colors = TEAM_COLORS[team] || { primary: '#42a5f5', alt: '#ff9800' };
+
+      PitchRenderer.updateFormation(formation, lineup, colors.primary, colors.alt);
+      $('current-formation-badge').textContent = formation;
+    });
+
+    $('add-sub-btn').addEventListener('click', addSubstitutionRow);
+
+    $('style-slider').addEventListener('input', (e) => {
+      const val = parseInt(e.target.value, 10);
+      let idx;
+      if (val <= 12) idx = 0;
+      else if (val <= 37) idx = 1;
+      else if (val <= 62) idx = 2;
+      else if (val <= 87) idx = 3;
+      else idx = 4;
+      $('style-value-label').textContent = STYLE_LABELS[idx];
+    });
+
+    $('simulate-btn').addEventListener('click', simulate);
+
+    $('try-again-btn').addEventListener('click', () => {
+      $('results-section').classList.add('hidden');
+      $('tactical-board').classList.remove('hidden');
+      $('tactical-board').scrollIntoView({ behavior: 'smooth' });
+    });
+
+    $('new-match-btn').addEventListener('click', () => {
+      $('results-section').classList.add('hidden');
+      $('tactical-board').classList.add('hidden');
+      $('competition-section').classList.remove('hidden');
+      selectedMatch = null;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }
+
+  // ── Helpers ──
+  function formatDate(dateStr) {
+    const d = new Date(dateStr + 'T00:00:00');
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  function getEventIcon(type) {
+    const icons = {
+      goal: '⚽', yellow_card: '🟨', red_card: '🟥',
+      substitution: '🔄', chance: '🎯', kickoff: '📣',
+      halftime: '⏸️', fulltime: '🏁',
+    };
+    return icons[type] || '●';
+  }
+
+  function formatMarkdown(text) {
+    return text
+      .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*(.*?)\*/g, '<em>$1</em>')
+      .replace(/\n/g, '<br>');
+  }
+
+  // ── Particles ──
+  function initParticles() {
+    const canvas = document.getElementById('particles-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+
+    function resize() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    resize();
+    window.addEventListener('resize', resize);
+
+    const particles = [];
+    const COUNT = 40;
+
+    for (let i = 0; i < COUNT; i++) {
+      particles.push({
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        r: Math.random() * 1.5 + 0.5,
+        dx: (Math.random() - 0.5) * 0.3,
+        dy: (Math.random() - 0.5) * 0.3,
+        alpha: Math.random() * 0.3 + 0.1,
+      });
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      particles.forEach((p) => {
+        p.x += p.dx;
+        p.y += p.dy;
+        if (p.x < 0) p.x = canvas.width;
+        if (p.x > canvas.width) p.x = 0;
+        if (p.y < 0) p.y = canvas.height;
+        if (p.y > canvas.height) p.y = 0;
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(0, 230, 118, ${p.alpha})`;
+        ctx.fill();
+      });
+      requestAnimationFrame(draw);
+    }
+    draw();
+  }
+
+  return { init };
+})();
+
+document.addEventListener('DOMContentLoaded', App.init);

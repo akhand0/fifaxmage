@@ -1,0 +1,486 @@
+"""
+FIFAxMage — FastAPI Server
+
+Serves the web frontend and provides REST API endpoints
+that invoke the ADK agent for match data and simulation.
+"""
+
+from dotenv import load_dotenv
+import os
+
+# Load .env from the same directory as this file
+load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), '.env'))
+
+import json
+import uuid
+import asyncio
+import warnings
+warnings.filterwarnings("ignore", category=UserWarning, module="google.adk")
+
+from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from typing import Optional
+
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.genai.types import Content, Part
+
+# Import tools for direct API access (no agent needed for basic data)
+from tools.simulation_tools import (
+    get_all_matches,
+    get_match_details,
+    get_match_state_at_minute,
+    get_remaining_real_events,
+    get_team_squad,
+)
+
+from tools.crawl_tools import (
+    crawl_live_scores,
+    crawl_standings,
+    crawl_top_scorers,
+    crawl_all,
+    get_crawl_status,
+    _get_es_client,
+    LIVE_MATCHES_INDEX,
+    LIVE_STANDINGS_INDEX,
+    LIVE_SCORERS_INDEX,
+)
+
+# Import the agent
+from agent import root_agent
+
+# ──────────────────────────────────────────────────────────────
+# FastAPI App Setup
+# ──────────────────────────────────────────────────────────────
+
+app = FastAPI(
+    title="FIFAxMage",
+    description="2026 World Cup What-If Tactical Simulator",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Serve frontend static files
+FRONTEND_DIR = os.path.join(os.path.dirname(__file__), "frontend")
+
+# ──────────────────────────────────────────────────────────────
+# ADK Runner Setup
+# ──────────────────────────────────────────────────────────────
+
+session_service = InMemorySessionService()
+runner = Runner(
+    agent=root_agent,
+    app_name="fifaxmage",
+    session_service=session_service,
+)
+
+# Store active sessions by user
+active_sessions = {}
+
+
+async def get_or_create_session(user_id: str):
+    """Get an existing session or create a new one for the user."""
+    if user_id in active_sessions:
+        return active_sessions[user_id]
+
+    session = await session_service.create_session(
+        app_name="fifaxmage",
+        user_id=user_id,
+    )
+    active_sessions[user_id] = session
+    return session
+
+
+async def run_agent(user_id: str, message: str) -> str:
+    """Run the agent with a user message and return the response."""
+    session = await get_or_create_session(user_id)
+
+    content = Content(
+        role="user",
+        parts=[Part(text=message)],
+    )
+
+    response_text = ""
+    async for event in runner.run_async(
+        user_id=user_id,
+        session_id=session.id,
+        new_message=content,
+    ):
+        if event.content and event.content.parts:
+            for part in event.content.parts:
+                if part.text:
+                    response_text += part.text
+
+    return response_text
+
+
+# ──────────────────────────────────────────────────────────────
+# REST API Endpoints — Direct Data Access
+# ──────────────────────────────────────────────────────────────
+
+@app.get("/api/matches")
+async def api_get_matches():
+    """Get all available World Cup 2026 matches."""
+    result = get_all_matches()
+    return JSONResponse(content=result)
+
+
+@app.get("/api/matches/{match_id}")
+async def api_get_match(match_id: str):
+    """Get full details for a specific match."""
+    result = get_match_details(match_id)
+    if "error" in result:
+        raise HTTPException(status_code=404, detail=result["error"])
+    return JSONResponse(content=result)
+
+
+@app.get("/api/matches/{match_id}/state/{minute}")
+async def api_get_match_state(match_id: str, minute: int):
+    """Get match state at a specific minute."""
+    result = get_match_state_at_minute(match_id, minute)
+    if "error" in result:
+        raise HTTPException(status_code=404, detail=result["error"])
+    return JSONResponse(content=result)
+
+
+@app.get("/api/matches/{match_id}/events-after/{minute}")
+async def api_get_remaining_events(match_id: str, minute: int):
+    """Get real match events after a given minute."""
+    result = get_remaining_real_events(match_id, minute)
+    if "error" in result:
+        raise HTTPException(status_code=404, detail=result["error"])
+    return JSONResponse(content=result)
+
+
+@app.get("/api/squads/{team_name}")
+async def api_get_squad(team_name: str):
+    """Get full squad for a team."""
+    result = get_team_squad(team_name)
+    if "error" in result:
+        raise HTTPException(status_code=404, detail=result["error"])
+    return JSONResponse(content=result)
+
+
+# ──────────────────────────────────────────────────────────────
+# REST API Endpoints — Live Data Crawling
+# ──────────────────────────────────────────────────────────────
+
+@app.post("/api/crawl/{competition}")
+async def api_crawl_all(competition: str = "WC"):
+    """Crawl live scores, standings, and top scorers for a competition."""
+    try:
+        result = crawl_all(competition)
+        return JSONResponse(content=result)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Crawl failed: {str(e)}")
+
+
+@app.get("/api/crawl/scores/{competition}")
+async def api_crawl_scores(competition: str = "WC"):
+    """Crawl live/recent match scores."""
+    result = crawl_live_scores(competition)
+    return JSONResponse(content=result)
+
+
+@app.get("/api/crawl/standings/{competition}")
+async def api_crawl_standings(competition: str = "WC"):
+    """Crawl current standings."""
+    result = crawl_standings(competition)
+    return JSONResponse(content=result)
+
+
+@app.get("/api/crawl/scorers/{competition}")
+async def api_crawl_scorers(competition: str = "WC"):
+    """Crawl top scorers."""
+    result = crawl_top_scorers(competition)
+    return JSONResponse(content=result)
+
+
+@app.get("/api/crawl/status")
+async def api_crawl_status():
+    """Check recent crawl status."""
+    result = get_crawl_status()
+    return JSONResponse(content=result)
+
+
+# ──────────────────────────────────────────────────────────────
+# REST API Endpoints — Read Live Data from Elasticsearch
+# ──────────────────────────────────────────────────────────────
+
+@app.get("/api/live/competitions")
+async def api_live_competitions():
+    """Get list of competitions that have been crawled into ES."""
+    es = _get_es_client()
+    if not es:
+        return JSONResponse(content={"competitions": []})
+    try:
+        if not es.indices.exists(index=LIVE_MATCHES_INDEX):
+            return JSONResponse(content={"competitions": []})
+        result = es.search(
+            index=LIVE_MATCHES_INDEX,
+            body={
+                "size": 0,
+                "aggs": {
+                    "competitions": {
+                        "terms": {"field": "competition_code", "size": 20}
+                    }
+                }
+            },
+        )
+        comps = []
+        for bucket in result["aggregations"]["competitions"]["buckets"]:
+            code = bucket["key"]
+            names = {
+                "WC": "FIFA World Cup", "CL": "Champions League",
+                "PL": "Premier League", "PD": "La Liga",
+                "BL1": "Bundesliga", "SA": "Serie A", "FL1": "Ligue 1",
+                "EC": "Euro Championship", "BSA": "Brasileirão",
+                "DED": "Eredivisie", "PPL": "Primeira Liga", "ELC": "Championship",
+            }
+            comps.append({
+                "code": code,
+                "name": names.get(code, code),
+                "match_count": bucket["doc_count"],
+            })
+        return JSONResponse(content={"competitions": comps})
+    except Exception as e:
+        return JSONResponse(content={"competitions": [], "error": str(e)})
+
+
+@app.get("/api/live/matches/{competition}")
+async def api_live_matches(competition: str):
+    """Get live/recent matches for a competition from ES."""
+    es = _get_es_client()
+    if not es:
+        return JSONResponse(content={"matches": [], "error": "ES not available"})
+    try:
+        if not es.indices.exists(index=LIVE_MATCHES_INDEX):
+            return JSONResponse(content={"matches": []})
+        result = es.search(
+            index=LIVE_MATCHES_INDEX,
+            body={
+                "query": {"term": {"competition_code": competition}},
+                "sort": [{"utc_date": {"order": "desc"}}],
+                "size": 50,
+            },
+        )
+        matches = [hit["_source"] for hit in result["hits"]["hits"]]
+        return JSONResponse(content={"matches": matches, "total": result["hits"]["total"]["value"]})
+    except Exception as e:
+        return JSONResponse(content={"matches": [], "error": str(e)})
+
+
+@app.get("/api/live/standings/{competition}")
+async def api_live_standings(competition: str):
+    """Get standings for a competition from ES."""
+    es = _get_es_client()
+    if not es:
+        return JSONResponse(content={"standings": [], "error": "ES not available"})
+    try:
+        if not es.indices.exists(index=LIVE_STANDINGS_INDEX):
+            return JSONResponse(content={"standings": []})
+        result = es.search(
+            index=LIVE_STANDINGS_INDEX,
+            body={
+                "query": {
+                    "bool": {
+                        "must": [
+                            {"term": {"competition_code": competition}},
+                            {"term": {"type": "TOTAL"}},
+                        ]
+                    }
+                },
+                "sort": [{"position": {"order": "asc"}}],
+                "size": 50,
+            },
+        )
+        standings = [hit["_source"] for hit in result["hits"]["hits"]]
+        return JSONResponse(content={"standings": standings})
+    except Exception as e:
+        return JSONResponse(content={"standings": [], "error": str(e)})
+
+
+@app.get("/api/live/scorers/{competition}")
+async def api_live_scorers(competition: str):
+    """Get top scorers for a competition from ES."""
+    es = _get_es_client()
+    if not es:
+        return JSONResponse(content={"scorers": [], "error": "ES not available"})
+    try:
+        if not es.indices.exists(index=LIVE_SCORERS_INDEX):
+            return JSONResponse(content={"scorers": []})
+        result = es.search(
+            index=LIVE_SCORERS_INDEX,
+            body={
+                "query": {"term": {"competition_code": competition}},
+                "sort": [{"rank": {"order": "asc"}}],
+                "size": 25,
+            },
+        )
+        scorers = [hit["_source"] for hit in result["hits"]["hits"]]
+        return JSONResponse(content={"scorers": scorers})
+    except Exception as e:
+        return JSONResponse(content={"scorers": [], "error": str(e)})
+
+
+# ──────────────────────────────────────────────────────────────
+# REST API Endpoints — Agent-Powered Simulation
+# ──────────────────────────────────────────────────────────────
+
+class SimulationRequest(BaseModel):
+    match_id: str
+    minute: int
+    team: str
+    changes: dict  # {formation, substitutions, style, instructions}
+    user_id: Optional[str] = None
+
+
+class ChatRequest(BaseModel):
+    message: str
+    user_id: Optional[str] = None
+
+
+@app.post("/api/simulate")
+async def api_simulate(request: SimulationRequest):
+    """
+    Run a What-If simulation using the AI agent.
+
+    The agent will:
+    1. Analyze the match state at the specified minute
+    2. Apply the tactical changes
+    3. Simulate the alternate outcome
+    4. Compare with reality
+    """
+    user_id = request.user_id or f"user_{uuid.uuid4().hex[:8]}"
+
+    # Build a natural language prompt for the agent
+    changes_desc = []
+    if request.changes.get("formation"):
+        changes_desc.append(f"change formation to {request.changes['formation']}")
+    if request.changes.get("substitutions"):
+        for sub in request.changes["substitutions"]:
+            changes_desc.append(f"substitute {sub['out']} for {sub['in']}")
+    if request.changes.get("style"):
+        changes_desc.append(f"switch to {request.changes['style']} style")
+    if request.changes.get("instructions"):
+        changes_desc.append(f"apply instructions: {', '.join(request.changes['instructions'])}")
+
+    changes_text = "; ".join(changes_desc) if changes_desc else "no changes"
+
+    # Get match details for context
+    match = get_match_details(request.match_id)
+    if "error" in match:
+        raise HTTPException(status_code=404, detail=match["error"])
+
+    prompt = (
+        f"I want to simulate a What-If scenario for the match {match['home_team']} vs {match['away_team']} "
+        f"(match ID: {request.match_id}). "
+        f"At minute {request.minute}, I want to make the following changes for {request.team}: {changes_text}. "
+        f"\n\nPlease use the scenario_simulator to simulate what would happen. "
+        f"Pass these exact parameters to build_simulation_context:\n"
+        f"- match_id: {request.match_id}\n"
+        f"- minute: {request.minute}\n"
+        f"- team: {request.team}\n"
+        f"- new_formation: {request.changes.get('formation', 'no_change')}\n"
+        f"- substitutions: {json.dumps(request.changes.get('substitutions', []))}\n"
+        f"- playing_style: {request.changes.get('style', 'no_change')}\n"
+        f"- tactical_instructions: {','.join(request.changes.get('instructions', [])) or 'no_change'}\n"
+        f"\nGenerate an exciting simulation with the JSON result block."
+    )
+
+    try:
+        response = await run_agent(user_id, prompt)
+
+        # Try to extract JSON from the response
+        simulation_data = None
+        if "```json" in response:
+            json_start = response.index("```json") + 7
+            json_end = response.index("```", json_start)
+            json_str = response[json_start:json_end].strip()
+            try:
+                simulation_data = json.loads(json_str)
+            except json.JSONDecodeError:
+                pass
+
+        return JSONResponse(content={
+            "success": True,
+            "narrative": response,
+            "simulation": simulation_data,
+            "match_id": request.match_id,
+            "team": request.team,
+            "minute": request.minute,
+        })
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Simulation failed: {str(e)}"
+        )
+
+
+@app.post("/api/chat")
+async def api_chat(request: ChatRequest):
+    """
+    General chat with the FIFAxMage agent.
+    Used for free-form conversation about matches, tactics, etc.
+    """
+    user_id = request.user_id or f"user_{uuid.uuid4().hex[:8]}"
+
+    try:
+        response = await run_agent(user_id, request.message)
+        return JSONResponse(content={
+            "success": True,
+            "response": response,
+        })
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Chat failed: {str(e)}"
+        )
+
+
+# ──────────────────────────────────────────────────────────────
+# Frontend Serving
+# ──────────────────────────────────────────────────────────────
+
+# Serve static files from frontend directory
+if os.path.exists(FRONTEND_DIR):
+    app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+
+    @app.get("/")
+    async def serve_frontend():
+        """Serve the main frontend page."""
+        return FileResponse(os.path.join(FRONTEND_DIR, "index.html"))
+
+    @app.get("/{path:path}")
+    async def serve_static(path: str):
+        """Serve static frontend files."""
+        file_path = os.path.join(FRONTEND_DIR, path)
+        if os.path.exists(file_path) and os.path.isfile(file_path):
+            response = FileResponse(file_path)
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            return response
+        return FileResponse(os.path.join(FRONTEND_DIR, "index.html"))
+
+
+# ──────────────────────────────────────────────────────────────
+# Main Entry Point
+# ──────────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    import uvicorn
+    print("\n⚽ FIFAxMage Server Starting...")
+    print("🌐 Frontend: http://localhost:8000")
+    print("📡 API Docs: http://localhost:8000/docs")
+    print("🧙 What If? Tactical Simulator for 2026 World Cup\n")
+    uvicorn.run(app, host="0.0.0.0", port=8000)

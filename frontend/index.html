@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FIFAxMage — 2026 World Cup "What If?" Tactical Simulator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <!-- ═══════════════ PARTICLE CANVAS ═══════════════ -->
+  <canvas id="particles-canvas"></canvas>
+
+  <!-- ═══════════════ HEADER ═══════════════ -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="logo">
+        <span class="logo-icon">⚽</span>
+        <h1 class="logo-text">FIFA<span class="logo-accent">x</span>Mage</h1>
+      </div>
+      <p class="tagline">What If <em>You</em> Were The Manager?</p>
+      <div class="header-badge">2026 World Cup Tactical Simulator</div>
+    </div>
+  </header>
+
+  <!-- ═══════════════ COMPETITION TABS ═══════════════ -->
+  <section id="competition-section" class="section">
+    <div class="section-header">
+      <h2 class="section-title">Select a Match</h2>
+      <p class="section-subtitle">Pick a competition, then choose a fixture to rewrite history</p>
+    </div>
+
+    <!-- Competition Pills -->
+    <div class="competition-bar">
+      <div class="competition-pills" id="competition-pills">
+        <button class="comp-pill active" data-comp="WC2026">
+          <span class="comp-pill-icon">🏆</span> World Cup 2026
+        </button>
+        <!-- live competition pills rendered by JS -->
+      </div>
+      <button id="refresh-live-btn" class="btn-refresh" title="Crawl latest data">
+        <span class="refresh-icon">🔄</span> Refresh Live
+      </button>
+    </div>
+
+    <!-- Match Grid -->
+    <div id="match-grid" class="match-grid">
+      <div class="skeleton-card"></div>
+      <div class="skeleton-card"></div>
+      <div class="skeleton-card"></div>
+    </div>
+
+    <!-- Standings + Scorers (shown for live competitions) -->
+    <div id="live-extra" class="live-extra hidden">
+      <div class="live-extra-grid">
+        <!-- Standings Table -->
+        <div class="glass-card live-panel">
+          <h3><span class="control-icon">📊</span> Standings</h3>
+          <div id="standings-table" class="standings-table"></div>
+        </div>
+        <!-- Top Scorers -->
+        <div class="glass-card live-panel">
+          <h3><span class="control-icon">⚽</span> Top Scorers</h3>
+          <div id="scorers-list" class="scorers-list"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════ TACTICAL BOARD ═══════════════ -->
+  <section id="tactical-board" class="section hidden">
+    <div class="section-header">
+      <button id="back-to-matches" class="btn-back">← Back to Matches</button>
+      <h2 class="section-title">Tactical Board</h2>
+      <p class="section-subtitle" id="tactical-match-title"></p>
+    </div>
+
+    <div class="tactical-layout">
+      <!-- LEFT: Pitch -->
+      <div class="pitch-container glass-card">
+        <div class="pitch-header">
+          <h3>Formation View</h3>
+          <div class="team-selector-tabs" id="team-selector-tabs">
+            <!-- rendered by JS -->
+          </div>
+        </div>
+        <div id="pitch-svg-container" class="pitch-svg-wrapper"></div>
+        <div class="formation-badge" id="current-formation-badge">4-3-3</div>
+      </div>
+
+      <!-- RIGHT: Controls -->
+      <div class="controls-container">
+
+        <!-- Minute Slider -->
+        <div class="control-group glass-card">
+          <h3><span class="control-icon">⏱️</span> Match Minute</h3>
+          <div class="minute-slider-wrap">
+            <input type="range" id="minute-slider" min="0" max="95" value="0" class="minute-slider" />
+            <div class="minute-display">
+              <span id="minute-value" class="minute-val">0'</span>
+            </div>
+          </div>
+          <div class="match-state" id="match-state">
+            <!-- Score, recent events -->
+          </div>
+        </div>
+
+        <!-- Formation -->
+        <div class="control-group glass-card">
+          <h3><span class="control-icon">📐</span> Formation</h3>
+          <div class="formation-selector">
+            <select id="formation-select" class="styled-select">
+              <option value="4-3-3">4-3-3</option>
+              <option value="4-4-2">4-4-2</option>
+              <option value="3-5-2">3-5-2</option>
+              <option value="4-2-3-1">4-2-3-1</option>
+              <option value="5-3-2">5-3-2</option>
+              <option value="3-4-3">3-4-3</option>
+              <option value="5-4-1">5-4-1</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Substitutions -->
+        <div class="control-group glass-card">
+          <h3><span class="control-icon">🔄</span> Substitutions</h3>
+          <div id="substitutions-container">
+            <div class="sub-row" id="sub-row-template">
+              <div class="sub-field">
+                <label>OUT</label>
+                <select id="sub-out-1" class="styled-select sub-select"><option value="">— Select —</option></select>
+              </div>
+              <span class="sub-arrow">→</span>
+              <div class="sub-field">
+                <label>IN</label>
+                <select id="sub-in-1" class="styled-select sub-select"><option value="">— Select —</option></select>
+              </div>
+            </div>
+          </div>
+          <button id="add-sub-btn" class="btn-add-sub">+ Add Substitution</button>
+        </div>
+
+        <!-- Playing Style -->
+        <div class="control-group glass-card">
+          <h3><span class="control-icon">🎯</span> Playing Style</h3>
+          <div class="style-slider-wrap">
+            <span class="style-label">Ultra Defensive</span>
+            <input type="range" id="style-slider" min="0" max="100" value="50" class="style-slider" />
+            <span class="style-label">Ultra Attacking</span>
+          </div>
+          <div class="style-value" id="style-value-label">Balanced</div>
+        </div>
+
+        <!-- Tactical Instructions -->
+        <div class="control-group glass-card">
+          <h3><span class="control-icon">📋</span> Tactical Instructions</h3>
+          <div class="tactics-grid">
+            <label class="tactic-check">
+              <input type="checkbox" value="high_press" /> <span class="checkmark"></span> High Press
+            </label>
+            <label class="tactic-check">
+              <input type="checkbox" value="counter_attack" /> <span class="checkmark"></span> Counter Attack
+            </label>
+            <label class="tactic-check">
+              <input type="checkbox" value="possession" /> <span class="checkmark"></span> Possession
+            </label>
+            <label class="tactic-check">
+              <input type="checkbox" value="long_ball" /> <span class="checkmark"></span> Long Ball
+            </label>
+            <label class="tactic-check">
+              <input type="checkbox" value="wing_play" /> <span class="checkmark"></span> Wing Play
+            </label>
+          </div>
+        </div>
+
+        <!-- SIMULATE BUTTON -->
+        <button id="simulate-btn" class="simulate-btn">
+          <span class="sim-btn-inner">
+            <span class="sim-icon">⚡</span> SIMULATE
+          </span>
+          <div class="sim-btn-glow"></div>
+        </button>
+
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════ LOADING OVERLAY ═══════════════ -->
+  <div id="sim-overlay" class="sim-overlay hidden">
+    <div class="sim-overlay-inner">
+      <!-- Live Pitch Animation -->
+      <div class="sim-pitch-wrap">
+        <div id="sim-pitch-container" class="sim-pitch-container"></div>
+      </div>
+      <!-- Scoreboard -->
+      <div class="sim-scoreboard">
+        <span class="sim-team sim-team-home" id="sim-home-name">HOME</span>
+        <span class="sim-score" id="sim-live-score">0 - 0</span>
+        <span class="sim-team sim-team-away" id="sim-away-name">AWAY</span>
+      </div>
+      <!-- Match Clock + Progress -->
+      <div class="sim-clock-bar">
+        <span class="sim-minute" id="sim-minute-display">0'</span>
+        <div class="sim-progress-track">
+          <div class="sim-progress-fill" id="sim-progress-fill"></div>
+        </div>
+        <span class="sim-minute">90'</span>
+      </div>
+      <!-- Live Commentary -->
+      <div class="sim-commentary" id="sim-commentary">
+        <p class="sim-comment active">⚡ Simulation starting…</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════ RESULTS SECTION ═══════════════ -->
+  <section id="results-section" class="section hidden">
+    <div class="section-header">
+      <h2 class="section-title">Simulation Results</h2>
+      <p class="section-subtitle">Reality vs. Your Tactical Genius</p>
+    </div>
+
+    <!-- Score Comparison -->
+    <div class="score-comparison glass-card">
+      <div class="score-side reality-side">
+        <div class="score-label">REALITY</div>
+        <div class="score-teams" id="reality-score">
+          <!-- filled by JS -->
+        </div>
+      </div>
+      <div class="score-vs">VS</div>
+      <div class="score-side simulated-side">
+        <div class="score-label simulated-label">YOUR SCENARIO</div>
+        <div class="score-teams" id="simulated-score">
+          <!-- filled by JS -->
+        </div>
+      </div>
+    </div>
+
+    <!-- Timeline -->
+    <div class="timeline-container glass-card">
+      <h3>Match Timeline</h3>
+      <div id="timeline-wrapper"></div>
+    </div>
+
+    <!-- AI Narrative -->
+    <div class="narrative-card glass-card">
+      <h3><span class="control-icon">🧠</span> AI Tactical Analysis</h3>
+      <div id="ai-narrative" class="narrative-text"></div>
+    </div>
+
+    <!-- Try Again -->
+    <div class="try-again-wrap">
+      <button id="try-again-btn" class="simulate-btn try-again-btn">
+        <span class="sim-btn-inner">
+          <span class="sim-icon">🔄</span> Try Again
+        </span>
+        <div class="sim-btn-glow"></div>
+      </button>
+      <button id="new-match-btn" class="btn-secondary">Choose a Different Match</button>
+    </div>
+  </section>
+
+  <!-- ═══════════════ FOOTER ═══════════════ -->
+  <footer class="app-footer">
+    <p>FIFAxMage — 2026 World Cup Tactical Simulator &nbsp;|&nbsp; Powered by AI</p>
+  </footer>
+
+  <script src="pitch.js?v=2"></script>
+  <script src="timeline.js?v=2"></script>
+  <script src="app.js?v=2"></script>
+</body>
+</html>
