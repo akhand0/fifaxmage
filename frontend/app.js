@@ -14,6 +14,16 @@ const App = (() => {
   let activeCompetition = 'WC2026';  // 'WC2026' = local data, others = live from ES
   let liveCompetitions = [];
 
+  // Pause/Resume simulation state
+  let simAnimFrameId = null;
+  let isPaused = false;
+  let pausedMinute = 0;
+  let simulationSegments = [];
+  let simStartTime = 0;
+  let simTotalDuration = 12000;
+  let simStartMinute = 0;
+  let currentSimApiPromise = null;
+
   // Team colors
   const TEAM_COLORS = {
     'USA':          { primary: '#002868', alt: '#BF0A30' },
@@ -543,21 +553,33 @@ const App = (() => {
     { min: 93, text: '🏁 Full time! Computing final result…' },
   ];
 
-  function startSimOverlay(minute) {
+  function startSimOverlay(minute, isResume = false) {
     const overlay = $('sim-overlay');
     overlay.classList.remove('hidden');
+    overlay.classList.remove('paused');
+    isPaused = false;
+
+    // Hide strategy editor, show pause button
+    $('sim-strategy-editor').classList.add('hidden');
+    $('sim-pause-btn').style.display = '';
 
     // Set team names
     $('sim-home-name').textContent = selectedMatch.home_team;
     $('sim-away-name').textContent = selectedMatch.away_team;
     $('sim-live-score').textContent = `${selectedMatch.home_score} - ${selectedMatch.away_score}`;
 
-    // Reset progress + commentary
-    $('sim-progress-fill').style.width = '0%';
-    $('sim-commentary').innerHTML = '<p class="sim-comment active">⚡ Simulation starting…</p>';
+    if (!isResume) {
+      // Fresh start — reset everything
+      $('sim-progress-fill').style.width = '0%';
+      $('sim-commentary').innerHTML = '<p class="sim-comment active">⚡ Simulation starting…</p>';
+      simulationSegments = [];
+    } else {
+      // Resuming — add a commentary line
+      addSimComment(`🔄 Strategy changed at ${minute}' — simulation resuming…`);
+    }
 
     // Get current formation + lineup for the selected team side
-    const formation = $('formation-select').value;
+    const formation = isResume ? $('sim-formation-select').value : $('formation-select').value;
     const lineup = selectedMatch[`${selectedTeamSide}_lineup`];
     const teamName = selectedMatch[`${selectedTeamSide}_team`];
     const colors = TEAM_COLORS[teamName] || { primary: '#42a5f5', alt: '#ff9800' };
@@ -571,18 +593,29 @@ const App = (() => {
       colors.alt,
     );
 
-    // Animate the progress bar and commentary over ~12 seconds
-    const totalDuration = 12000; // 12 seconds
-    const simStart = performance.now();
+    // Animate the progress bar and commentary
+    // Scale duration based on remaining minutes (fewer minutes = shorter animation)
+    const minutesRemaining = 90 - minute;
+    simTotalDuration = Math.max(4000, (minutesRemaining / 90) * 12000);
+    simStartTime = performance.now();
+    simStartMinute = minute;
     let commentIndex = 0;
 
+    // Find the first relevant commentary line for this start minute
+    while (commentIndex < SIM_COMMENTS.length && SIM_COMMENTS[commentIndex].min < minute) {
+      commentIndex++;
+    }
+
     function tickSim() {
-      const elapsed = performance.now() - simStart;
-      const progress = Math.min(elapsed / totalDuration, 1);
+      if (isPaused) return; // Stop ticking when paused
+
+      const elapsed = performance.now() - simStartTime;
+      const progress = Math.min(elapsed / simTotalDuration, 1);
       const currentMin = Math.floor(minute + (90 - minute) * progress);
 
-      // Update progress bar
-      $('sim-progress-fill').style.width = `${progress * 100}%`;
+      // Calculate overall progress (from original start to 90)
+      const overallProgress = (currentMin / 90) * 100;
+      $('sim-progress-fill').style.width = `${overallProgress}%`;
 
       // Update minute display
       $('sim-minute-display').textContent = `${currentMin}'`;
@@ -594,11 +627,11 @@ const App = (() => {
       }
 
       if (progress < 1) {
-        requestAnimationFrame(tickSim);
+        simAnimFrameId = requestAnimationFrame(tickSim);
       }
     }
 
-    requestAnimationFrame(tickSim);
+    simAnimFrameId = requestAnimationFrame(tickSim);
   }
 
   function addSimComment(text) {
@@ -624,8 +657,185 @@ const App = (() => {
   }
 
   function stopSimOverlay() {
+    if (simAnimFrameId) {
+      cancelAnimationFrame(simAnimFrameId);
+      simAnimFrameId = null;
+    }
+    isPaused = false;
     PitchRenderer.stopSimAnimation();
-    $('sim-overlay').classList.add('hidden');
+    const overlay = $('sim-overlay');
+    overlay.classList.add('hidden');
+    overlay.classList.remove('paused');
+    $('sim-strategy-editor').classList.add('hidden');
+  }
+
+  // ── Pause Simulation ──
+  function pauseSimulation() {
+    if (isPaused) return;
+    isPaused = true;
+
+    // Cancel the animation frame
+    if (simAnimFrameId) {
+      cancelAnimationFrame(simAnimFrameId);
+      simAnimFrameId = null;
+    }
+
+    // Calculate the current simulated minute
+    const elapsed = performance.now() - simStartTime;
+    const progress = Math.min(elapsed / simTotalDuration, 1);
+    pausedMinute = Math.floor(simStartMinute + (90 - simStartMinute) * progress);
+
+    // Clamp to valid range
+    pausedMinute = Math.max(simStartMinute + 1, Math.min(pausedMinute, 89));
+
+    // Apply paused visual state
+    $('sim-overlay').classList.add('paused');
+    $('sim-pause-btn').style.display = 'none';
+
+    // Show strategy editor with paused minute
+    $('sim-paused-minute').textContent = pausedMinute;
+    const editor = $('sim-strategy-editor');
+    editor.classList.remove('hidden');
+
+    // Pre-fill editor with current strategy settings
+    $('sim-formation-select').value = $('formation-select').value;
+
+    // Map style slider value to select option
+    const styleVal = parseInt($('style-slider').value, 10);
+    let styleName = 'balanced';
+    if (styleVal <= 12) styleName = 'ultra_defensive';
+    else if (styleVal <= 37) styleName = 'defensive';
+    else if (styleVal <= 62) styleName = 'balanced';
+    else if (styleVal <= 87) styleName = 'attacking';
+    else styleName = 'ultra_attacking';
+    $('sim-style-select').value = styleName;
+
+    // Reset tactical checkboxes in editor
+    editor.querySelectorAll('.sim-tactic-check input[type="checkbox"]').forEach(cb => {
+      cb.checked = false;
+    });
+
+    // Copy current tactical selections from main board
+    document.querySelectorAll('.tactics-grid input:checked').forEach(cb => {
+      const editorCb = editor.querySelector(`.sim-tactic-check input[value="${cb.value}"]`);
+      if (editorCb) editorCb.checked = true;
+    });
+
+    // Populate substitution selects
+    populateSimSubSelects();
+
+    // Add commentary about the pause
+    addSimComment(`⏸ Manager calls a tactical timeout at ${pausedMinute}'`);
+
+    // Stop pitch animation
+    PitchRenderer.stopSimAnimation();
+  }
+
+  // ── Populate the in-overlay substitution dropdowns ──
+  function populateSimSubSelects() {
+    if (!matchState) return;
+
+    const side = selectedTeamSide;
+    const onPitch = matchState[`${side}_players_on_pitch`] || [];
+    const bench = matchState[`${side}_bench_available`] || [];
+
+    const outSel = $('sim-sub-out');
+    const inSel = $('sim-sub-in');
+
+    outSel.innerHTML = '<option value="">-- Select --</option>';
+    onPitch.forEach(name => {
+      outSel.innerHTML += `<option value="${name}">${name}</option>`;
+    });
+
+    inSel.innerHTML = '<option value="">-- Select --</option>';
+    bench.forEach(p => {
+      const name = p.name || p;
+      inSel.innerHTML += `<option value="${name}">${name}</option>`;
+    });
+  }
+
+  // ── Resume Simulation ──
+  async function resumeSimulation() {
+    const team = selectedMatch[`${selectedTeamSide}_team`];
+
+    // Gather changes from the overlay strategy editor
+    const newFormation = $('sim-formation-select').value;
+    const newStyle = $('sim-style-select').value;
+
+    const newInstructions = [];
+    $('sim-strategy-editor').querySelectorAll('.sim-tactic-check input:checked').forEach(cb => {
+      newInstructions.push(cb.value);
+    });
+
+    const newSubs = [];
+    const subOut = $('sim-sub-out').value;
+    const subIn = $('sim-sub-in').value;
+    if (subOut && subIn) {
+      newSubs.push({ out: subOut, in: subIn });
+    }
+
+    // Check if any changes were made
+    if (!newFormation && !newSubs.length && newStyle === 'balanced' && !newInstructions.length) {
+      alert('Make at least one tactical change before resuming!');
+      return;
+    }
+
+    // Also update the main board controls to reflect changes
+    $('formation-select').value = newFormation;
+
+    // Restart the overlay animation from the paused minute
+    startSimOverlay(pausedMinute, true);
+
+    // Fire a new simulation API call from the paused minute
+    try {
+      currentSimApiPromise = fetch(`${API_BASE}/api/simulate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          match_id: selectedMatch.id,
+          minute: pausedMinute,
+          team,
+          changes: {
+            formation: newFormation,
+            substitutions: newSubs,
+            style: newStyle,
+            instructions: newInstructions,
+          },
+        }),
+      });
+
+      const res = await currentSimApiPromise;
+      const data = await res.json();
+
+      if (data.success) {
+        // Store this segment
+        simulationSegments.push({
+          fromMinute: pausedMinute,
+          data: data,
+        });
+      }
+
+      // Wait for animation to finish (at least 3 seconds for visual effect)
+      const elapsed = performance.now() - simStartTime;
+      const remaining = Math.max(0, 3000 - elapsed);
+      await new Promise(r => setTimeout(r, remaining));
+
+      // Only show results if we're not paused again
+      if (!isPaused) {
+        stopSimOverlay();
+        if (data.success) {
+          showResults(data, pausedMinute);
+        } else {
+          alert('Simulation failed: ' + (data.detail || 'Unknown error'));
+        }
+      }
+    } catch (err) {
+      if (!isPaused) {
+        stopSimOverlay();
+        console.error('Simulation error:', err);
+        alert('Simulation failed. Check the console for details.');
+      }
+    }
   }
 
   // ── Simulate ──
@@ -639,11 +849,14 @@ const App = (() => {
       return;
     }
 
+    // Reset segments for a fresh simulation
+    simulationSegments = [];
+
     // Show animated simulation overlay
     startSimOverlay(minute);
 
     try {
-      const res = await fetch(`${API_BASE}/api/simulate`, {
+      currentSimApiPromise = fetch(`${API_BASE}/api/simulate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -659,25 +872,40 @@ const App = (() => {
         }),
       });
 
+      const res = await currentSimApiPromise;
       const data = await res.json();
+
+      if (data.success) {
+        // Store as first segment
+        simulationSegments.push({
+          fromMinute: minute,
+          data: data,
+        });
+      }
 
       // Keep the animation running for at least 5 seconds for visual effect
       const minDisplayTime = 5000;
-      const elapsed = performance.now() - (parseFloat($('sim-progress-fill').style.width) > 0 ? performance.now() - minDisplayTime : performance.now());
+      const elapsed = performance.now() - simStartTime;
       const remaining = Math.max(0, minDisplayTime - elapsed);
 
       await new Promise(r => setTimeout(r, remaining));
-      stopSimOverlay();
 
-      if (data.success) {
-        showResults(data, minute);
-      } else {
-        alert('Simulation failed: ' + (data.detail || 'Unknown error'));
+      // Only show results if we haven't been paused in the meantime
+      if (!isPaused) {
+        stopSimOverlay();
+
+        if (data.success) {
+          showResults(data, minute);
+        } else {
+          alert('Simulation failed: ' + (data.detail || 'Unknown error'));
+        }
       }
     } catch (err) {
-      stopSimOverlay();
-      console.error('Simulation error:', err);
-      alert('Simulation failed. Check the console for details.');
+      if (!isPaused) {
+        stopSimOverlay();
+        console.error('Simulation error:', err);
+        alert('Simulation failed. Check the console for details.');
+      }
     }
   }
 
@@ -806,6 +1034,10 @@ const App = (() => {
     });
 
     $('simulate-btn').addEventListener('click', simulate);
+
+    // Pause / Resume simulation buttons
+    $('sim-pause-btn').addEventListener('click', pauseSimulation);
+    $('sim-resume-btn').addEventListener('click', resumeSimulation);
 
     $('try-again-btn').addEventListener('click', () => {
       $('results-section').classList.add('hidden');

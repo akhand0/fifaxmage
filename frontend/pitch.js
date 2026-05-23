@@ -442,8 +442,128 @@ const PitchRenderer = (() => {
   let simRunning = false;
   let simAnimFrame = null;
   let simBall = null;
-  let simPlayers = [];   // [{circle, num, baseX, baseY}]
+  let simBallGlow = null;
+  let simBallTrail = null;
+  let simPlayers = [];   // [{circle, num, baseX, baseY, curX, curY, isGK, isOpp, idx}]
   let simStartTime = 0;
+
+  // Possession & passing state
+  let possessor = null;       // index into simPlayers of player with ball
+  let passTarget = null;      // index into simPlayers of pass destination
+  let passStartTime = 0;      // when the current pass started
+  let passDuration = 0;       // how long the pass takes (ms)
+  let passFromX = 0;
+  let passFromY = 0;
+  let passToX = 0;
+  let passToY = 0;
+  let passMidX = 0;           // arc control point
+  let passMidY = 0;
+  let dwellUntil = 0;         // timestamp: possessor holds ball until this time
+  let playPhase = 0;          // 0=buildup, 1=midfield, 2=attack, 3=shot/cross, 4=reset
+  let lastEventTime = 0;
+
+  // Player zone classification for pass sequencing
+  function classifyPlayerZone(bx, isOpp) {
+    if (isOpp) return 'opp';
+    if (bx < 10) return 'gk';
+    if (bx < 30) return 'def';
+    if (bx < 55) return 'mid';
+    return 'att';
+  }
+
+  // Get players in a specific zone (home team only)
+  function getPlayersInZone(zone) {
+    return simPlayers.filter(p =>
+      !p.isOpp && classifyPlayerZone(p.baseX, false) === zone
+    );
+  }
+
+  // Pick a weighted random pass target based on play phase
+  function pickPassTarget(fromPlayer) {
+    const fromZone = classifyPlayerZone(fromPlayer.baseX, false);
+    const homePlayers = simPlayers.filter(p => !p.isOpp && p !== fromPlayer);
+
+    // Build weight map: prefer forward passing, with occasional back-passes
+    const weights = homePlayers.map(p => {
+      const toZone = classifyPlayerZone(p.baseX, false);
+      const dist = Math.hypot(p.curX - fromPlayer.curX, p.curY - fromPlayer.curY);
+
+      // Base weight — prefer medium distances (realistic passes)
+      let w = 1;
+
+      // Distance factor — too close or too far are less likely
+      if (dist < 8) w *= 0.5;
+      else if (dist < 25) w *= 2.0;
+      else if (dist < 45) w *= 1.2;
+      else w *= 0.3;
+
+      // Phase-based directional preference
+      if (playPhase <= 1) {
+        // Build-up: prefer forward or lateral
+        if (p.baseX > fromPlayer.baseX) w *= 2.5;
+        else w *= 0.6; // occasional back pass
+      } else if (playPhase === 2) {
+        // Attack: strongly prefer attackers
+        if (toZone === 'att') w *= 4;
+        else if (toZone === 'mid') w *= 1.5;
+        else w *= 0.3;
+      } else if (playPhase === 3) {
+        // Shot/cross: prefer strikers or back to midfield
+        if (toZone === 'att') w *= 3;
+        else if (toZone === 'mid') w *= 2;
+        else w *= 0.5;
+      }
+
+      // Don't pass to GK unless in build-up
+      if (toZone === 'gk' && playPhase > 0) w *= 0.1;
+
+      return { player: p, weight: Math.max(w, 0.05) };
+    });
+
+    // Weighted random selection
+    const totalWeight = weights.reduce((s, w) => s + w.weight, 0);
+    let r = Math.random() * totalWeight;
+    for (const w of weights) {
+      r -= w.weight;
+      if (r <= 0) return w.player;
+    }
+    return weights[weights.length - 1].player;
+  }
+
+  // Initiate a pass from current possessor to target
+  function initiatePass(now) {
+    if (!possessor) {
+      // Start with a defender or midfielder
+      const starters = simPlayers.filter(p => !p.isOpp && !p.isGK);
+      possessor = starters[Math.floor(Math.random() * starters.length)];
+    }
+
+    const target = pickPassTarget(possessor);
+    passTarget = target;
+
+    passFromX = possessor.curX;
+    passFromY = possessor.curY;
+    passToX = target.curX;
+    passToY = target.curY;
+
+    // Pass arc: perpendicular offset for curve
+    const dx = passToX - passFromX;
+    const dy = passToY - passFromY;
+    const dist = Math.hypot(dx, dy);
+    const arcAmount = (Math.random() - 0.5) * Math.min(dist * 0.3, 8);
+    passMidX = (passFromX + passToX) / 2 + (-dy / dist) * arcAmount;
+    passMidY = (passFromY + passToY) / 2 + (dx / dist) * arcAmount;
+
+    // Pass speed: short = slower, long = faster
+    const speed = 30 + dist * 1.2 + Math.random() * 10; // units per second
+    passDuration = Math.max(300, (dist / speed) * 1000);
+
+    passStartTime = now;
+
+    // Advance play phase
+    playPhase = (playPhase + 1) % 5;
+    if (playPhase === 4) playPhase = 0; // reset to build-up
+  }
 
   function startSimAnimation(containerId, formation, players, teamColor, teamColorAlt) {
     const container = document.getElementById(containerId);
@@ -465,7 +585,35 @@ const PitchRenderer = (() => {
     svg = simSvg;
     drawPitch();
 
-    // Add ball
+    // Add ball glow (underneath ball)
+    const defs = simSvg.querySelector('defs');
+    const glowFilter = document.createElementNS(NS, 'filter');
+    glowFilter.setAttribute('id', 'ballGlow');
+    glowFilter.setAttribute('x', '-50%');
+    glowFilter.setAttribute('y', '-50%');
+    glowFilter.setAttribute('width', '200%');
+    glowFilter.setAttribute('height', '200%');
+    const feGauss = document.createElementNS(NS, 'feGaussianBlur');
+    feGauss.setAttribute('stdDeviation', '0.8');
+    feGauss.setAttribute('result', 'glow');
+    const feMerge = document.createElementNS(NS, 'feMerge');
+    const feMN1 = document.createElementNS(NS, 'feMergeNode');
+    feMN1.setAttribute('in', 'glow');
+    const feMN2 = document.createElementNS(NS, 'feMergeNode');
+    feMN2.setAttribute('in', 'SourceGraphic');
+    feMerge.append(feMN1, feMN2);
+    glowFilter.append(feGauss, feMerge);
+    defs.append(glowFilter);
+
+    // Ball trail (faint circle behind ball)
+    simBallTrail = document.createElementNS(NS, 'circle');
+    simBallTrail.setAttribute('cx', W / 2);
+    simBallTrail.setAttribute('cy', H / 2);
+    simBallTrail.setAttribute('r', 1.5);
+    simBallTrail.setAttribute('fill', 'rgba(255,255,255,0.15)');
+    svg.append(simBallTrail);
+
+    // Ball
     simBall = document.createElementNS(NS, 'circle');
     simBall.setAttribute('cx', W / 2);
     simBall.setAttribute('cy', H / 2);
@@ -474,6 +622,7 @@ const PitchRenderer = (() => {
     simBall.setAttribute('stroke', '#333');
     simBall.setAttribute('stroke-width', '0.2');
     simBall.setAttribute('class', 'sim-ball');
+    simBall.setAttribute('filter', 'url(#ballGlow)');
     svg.append(simBall);
 
     // Render players
@@ -507,12 +656,19 @@ const PitchRenderer = (() => {
       num.textContent = player.number || (i + 1);
 
       playerGroup.append(c, num);
-      simPlayers.push({ circle: c, num, baseX: bx, baseY: by, isGK: i === 0 });
+      simPlayers.push({
+        circle: c, num, baseX: bx, baseY: by,
+        curX: bx, curY: by, isGK: i === 0, isOpp: false, idx: i,
+        // Per-player drift parameters (unique rhythm)
+        driftPhase: Math.random() * Math.PI * 2,
+        driftSpeed: 0.4 + Math.random() * 0.4,
+        driftRange: i === 0 ? 1.5 : 2.5 + Math.random() * 1.5,
+      });
     });
 
     // Opponent ghost players (mirrored, muted color)
-    const oppPositions = FORMATIONS['4-3-3'].positions; // default opponent
-    oppPositions.forEach((pos, i) => {
+    const oppFormation = FORMATIONS['4-3-3'].positions; // default opponent
+    oppFormation.forEach((pos, i) => {
       const ox = W - pos[0];
       const oy = pos[1];
       const c = document.createElementNS(NS, 'circle');
@@ -523,7 +679,13 @@ const PitchRenderer = (() => {
       c.setAttribute('stroke', 'rgba(255,255,255,0.3)');
       c.setAttribute('stroke-width', '0.25');
       playerGroup.append(c);
-      simPlayers.push({ circle: c, num: null, baseX: ox, baseY: oy, isGK: i === 0, isOpp: true });
+      simPlayers.push({
+        circle: c, num: null, baseX: ox, baseY: oy,
+        curX: ox, curY: oy, isGK: i === 0, isOpp: true, idx: i,
+        driftPhase: Math.random() * Math.PI * 2,
+        driftSpeed: 0.3 + Math.random() * 0.3,
+        driftRange: i === 0 ? 1.2 : 2 + Math.random() * 1.5,
+      });
     });
 
     container.appendChild(simSvg);
@@ -532,6 +694,13 @@ const PitchRenderer = (() => {
     svg = oldSvg;
     playerGroup = oldPlayerGroup;
     tooltipGroup = oldTooltipGroup;
+
+    // Reset passing state
+    possessor = null;
+    passTarget = null;
+    playPhase = 0;
+    dwellUntil = 0;
+    lastEventTime = 0;
 
     // Start animation loop
     simRunning = true;
@@ -542,33 +711,112 @@ const PitchRenderer = (() => {
   function simAnimLoop() {
     if (!simRunning) return;
 
-    const elapsed = (performance.now() - simStartTime) / 1000;
+    const now = performance.now();
+    const elapsed = (now - simStartTime) / 1000;
 
-    simPlayers.forEach((p, i) => {
-      // Each player drifts around their base position
-      const speed = p.isGK ? 0.3 : (p.isOpp ? 0.6 : 0.8);
-      const range = p.isGK ? 1.5 : (p.isOpp ? 3 : 4);
-      const phase = i * 1.37; // offset each player
+    // ── 1. Natural player drift (all players) ──
+    simPlayers.forEach((p) => {
+      const t = elapsed;
+      const dx = Math.sin(t * p.driftSpeed + p.driftPhase) * p.driftRange;
+      const dy = Math.cos(t * p.driftSpeed * 0.7 + p.driftPhase * 1.3) * p.driftRange * 0.6;
 
-      const dx = Math.sin(elapsed * speed + phase) * range;
-      const dy = Math.cos(elapsed * speed * 0.7 + phase * 0.8) * range * 0.7;
+      let targetX = p.baseX + dx;
+      let targetY = p.baseY + dy;
 
-      const nx = Math.max(2, Math.min(W - 2, p.baseX + dx));
-      const ny = Math.max(2, Math.min(H - 2, p.baseY + dy));
+      // Opponent pressing: nearest opponent shifts toward ball
+      if (p.isOpp && simBall) {
+        const ballX = parseFloat(simBall.getAttribute('cx'));
+        const ballY = parseFloat(simBall.getAttribute('cy'));
+        const distToBall = Math.hypot(p.baseX - ballX, p.baseY - ballY);
 
-      p.circle.setAttribute('cx', nx);
-      p.circle.setAttribute('cy', ny);
+        if (distToBall < 25) {
+          const pullStrength = Math.max(0, 1 - distToBall / 25) * 4;
+          targetX += (ballX - p.baseX) * pullStrength * 0.15;
+          targetY += (ballY - p.baseY) * pullStrength * 0.15;
+        }
+      }
+
+      // Possessor: slight pull toward ball position
+      if (!p.isOpp && possessor === p && dwellUntil > now) {
+        // Stay near ball
+        targetX = p.curX;
+        targetY = p.curY;
+      }
+
+      // Smooth interpolation toward target
+      p.curX += (targetX - p.curX) * 0.04;
+      p.curY += (targetY - p.curY) * 0.04;
+
+      // Clamp to pitch
+      p.curX = Math.max(2, Math.min(W - 2, p.curX));
+      p.curY = Math.max(2, Math.min(H - 2, p.curY));
+
+      p.circle.setAttribute('cx', p.curX);
+      p.circle.setAttribute('cy', p.curY);
       if (p.num) {
-        p.num.setAttribute('x', nx);
-        p.num.setAttribute('y', ny + 0.6);
+        p.num.setAttribute('x', p.curX);
+        p.num.setAttribute('y', p.curY + 0.6);
       }
     });
 
-    // Ball movement — follows a more dynamic path
-    const ballX = W / 2 + Math.sin(elapsed * 1.2) * 30 + Math.sin(elapsed * 0.5) * 15;
-    const ballY = H / 2 + Math.cos(elapsed * 0.9) * 20 + Math.cos(elapsed * 0.4) * 8;
-    simBall.setAttribute('cx', Math.max(2, Math.min(W - 2, ballX)));
-    simBall.setAttribute('cy', Math.max(2, Math.min(H - 2, ballY)));
+    // ── 2. Ball logic: dwell → pass → arrive → dwell ──
+    let ballX, ballY;
+
+    if (dwellUntil > now && possessor) {
+      // Ball is being held by possessor — stick to player
+      ballX = possessor.curX;
+      ballY = possessor.curY;
+
+    } else if (passTarget && passStartTime > 0) {
+      // Ball is in flight
+      const passElapsed = now - passStartTime;
+      const t = Math.min(passElapsed / passDuration, 1);
+
+      // Ease-in-out cubic for smooth acceleration/deceleration
+      const eased = t < 0.5
+        ? 4 * t * t * t
+        : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+      // Quadratic Bezier: P = (1-t)²·P0 + 2(1-t)t·Pmid + t²·P1
+      const mt = 1 - eased;
+      ballX = mt * mt * passFromX + 2 * mt * eased * passMidX + eased * eased * passToX;
+      ballY = mt * mt * passFromY + 2 * mt * eased * passMidY + eased * eased * passToY;
+
+      if (t >= 1) {
+        // Pass arrived — receiver now has the ball
+        possessor = passTarget;
+        passTarget = null;
+        passStartTime = 0;
+
+        // Dwell: hold the ball for a short time before next pass
+        const dwellTime = 400 + Math.random() * 800; // 0.4-1.2 seconds
+        dwellUntil = now + dwellTime;
+
+        ballX = possessor.curX;
+        ballY = possessor.curY;
+      }
+
+    } else {
+      // No active pass and dwell is over — initiate a new pass
+      initiatePass(now);
+      ballX = possessor ? possessor.curX : W / 2;
+      ballY = possessor ? possessor.curY : H / 2;
+    }
+
+    // Clamp ball to pitch
+    ballX = Math.max(2, Math.min(W - 2, ballX));
+    ballY = Math.max(2, Math.min(H - 2, ballY));
+
+    simBall.setAttribute('cx', ballX);
+    simBall.setAttribute('cy', ballY);
+
+    // Ball trail follows with slight lag
+    if (simBallTrail) {
+      const trailX = parseFloat(simBallTrail.getAttribute('cx'));
+      const trailY = parseFloat(simBallTrail.getAttribute('cy'));
+      simBallTrail.setAttribute('cx', trailX + (ballX - trailX) * 0.15);
+      simBallTrail.setAttribute('cy', trailY + (ballY - trailY) * 0.15);
+    }
 
     simAnimFrame = requestAnimationFrame(simAnimLoop);
   }
@@ -579,6 +827,8 @@ const PitchRenderer = (() => {
       cancelAnimationFrame(simAnimFrame);
       simAnimFrame = null;
     }
+    possessor = null;
+    passTarget = null;
   }
 
   return {

@@ -1217,6 +1217,220 @@ body {
 }
 
 /* ═══════════════════════════════════════════
+   PAUSE & STRATEGY EDITOR IN OVERLAY
+   ═══════════════════════════════════════════ */
+
+/* Pause Button */
+.sim-pause-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--text-primary);
+  font-size: 1rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: var(--transition);
+  flex-shrink: 0;
+  backdrop-filter: blur(8px);
+}
+
+.sim-pause-btn:hover {
+  background: rgba(0, 230, 118, 0.15);
+  border-color: var(--accent-green);
+  box-shadow: 0 0 16px var(--accent-green-glow);
+  transform: scale(1.1);
+}
+
+.sim-pause-btn:active {
+  transform: scale(0.95);
+}
+
+.sim-pause-btn .pause-icon {
+  line-height: 1;
+}
+
+/* Paused state — overlay glow effect */
+.sim-overlay.paused {
+  background: linear-gradient(135deg, #0a0e1a 0%, #0d1220 50%, #0a0e1a 100%);
+}
+
+.sim-overlay.paused .sim-pitch-wrap {
+  opacity: 0.4;
+  filter: blur(2px);
+  transition: all 0.5s var(--ease);
+}
+
+.sim-overlay.paused .sim-scoreboard {
+  opacity: 0.6;
+  transition: opacity 0.3s var(--ease);
+}
+
+.sim-overlay.paused .sim-commentary {
+  opacity: 0.3;
+  transition: opacity 0.3s var(--ease);
+}
+
+/* Strategy Editor Panel */
+.sim-strategy-editor {
+  animation: slideUpFade 0.4s var(--ease) forwards;
+  padding: var(--space-lg);
+  background: var(--bg-card);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  backdrop-filter: blur(20px);
+  position: relative;
+  overflow: hidden;
+}
+
+.sim-strategy-editor::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-lg);
+  padding: 1px;
+  background: linear-gradient(135deg, var(--accent-green), transparent 40%, transparent 60%, var(--accent-gold));
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.sim-strategy-editor.hidden {
+  display: none;
+}
+
+@keyframes slideUpFade {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Paused Badge */
+.sim-paused-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-lg);
+  margin-bottom: var(--space-lg);
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-gold);
+  background: rgba(255, 215, 0, 0.08);
+  border: 1px solid rgba(255, 215, 0, 0.2);
+  border-radius: var(--radius-md);
+}
+
+.paused-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--accent-gold);
+  animation: pulseDot 1.5s ease-in-out infinite;
+}
+
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.7); }
+}
+
+/* Editor Grid */
+.sim-editor-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-md);
+  margin-bottom: var(--space-lg);
+}
+
+.sim-editor-wide {
+  grid-column: 1 / -1;
+}
+
+.sim-editor-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.sim-editor-group > label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+/* Tactics grid inside editor */
+.sim-tactics-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-xs);
+}
+
+.sim-tactic-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  transition: var(--transition);
+}
+
+.sim-tactic-check:hover {
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-primary);
+}
+
+.sim-tactic-check input[type="checkbox"] {
+  display: none;
+}
+
+/* Sub row in editor */
+.sim-sub-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-sm);
+}
+
+/* Resume Button */
+.sim-resume-btn {
+  margin-top: var(--space-sm);
+}
+
+@media (max-width: 768px) {
+  .sim-editor-grid {
+    grid-template-columns: 1fr;
+  }
+  .sim-tactics-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .sim-sub-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .sim-sub-row .sub-arrow {
+    text-align: center;
+    transform: rotate(90deg);
+    padding: 0;
+  }
+}
+
+/* ═══════════════════════════════════════════
    RESULTS
    ═══════════════════════════════════════════ */
 .score-comparison {

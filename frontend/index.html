@@ -208,10 +208,96 @@
           <div class="sim-progress-fill" id="sim-progress-fill"></div>
         </div>
         <span class="sim-minute">90'</span>
+        <!-- Pause Button -->
+        <button id="sim-pause-btn" class="sim-pause-btn" title="Pause simulation">
+          <span class="pause-icon">⏸</span>
+        </button>
       </div>
       <!-- Live Commentary -->
       <div class="sim-commentary" id="sim-commentary">
         <p class="sim-comment active">⚡ Simulation starting…</p>
+      </div>
+
+      <!-- ═══ PAUSE STRATEGY EDITOR (hidden by default) ═══ -->
+      <div id="sim-strategy-editor" class="sim-strategy-editor hidden">
+        <div class="sim-paused-badge">
+          <span class="paused-pulse"></span>
+          <span>PAUSED AT <strong id="sim-paused-minute">0</strong>'</span>
+        </div>
+
+        <div class="sim-editor-grid">
+          <!-- Formation -->
+          <div class="sim-editor-group">
+            <label><span class="control-icon">📐</span> Formation</label>
+            <select id="sim-formation-select" class="styled-select">
+              <option value="4-3-3">4-3-3</option>
+              <option value="4-4-2">4-4-2</option>
+              <option value="3-5-2">3-5-2</option>
+              <option value="4-2-3-1">4-2-3-1</option>
+              <option value="5-3-2">5-3-2</option>
+              <option value="3-4-3">3-4-3</option>
+              <option value="5-4-1">5-4-1</option>
+            </select>
+          </div>
+
+          <!-- Playing Style -->
+          <div class="sim-editor-group">
+            <label><span class="control-icon">🎯</span> Playing Style</label>
+            <select id="sim-style-select" class="styled-select">
+              <option value="ultra_defensive">Ultra Defensive</option>
+              <option value="defensive">Defensive</option>
+              <option value="balanced" selected>Balanced</option>
+              <option value="attacking">Attacking</option>
+              <option value="ultra_attacking">Ultra Attacking</option>
+            </select>
+          </div>
+
+          <!-- Tactical Instructions -->
+          <div class="sim-editor-group sim-editor-wide">
+            <label><span class="control-icon">📋</span> Tactical Instructions</label>
+            <div class="sim-tactics-grid">
+              <label class="sim-tactic-check">
+                <input type="checkbox" value="high_press" /> <span class="checkmark"></span> High Press
+              </label>
+              <label class="sim-tactic-check">
+                <input type="checkbox" value="counter_attack" /> <span class="checkmark"></span> Counter Attack
+              </label>
+              <label class="sim-tactic-check">
+                <input type="checkbox" value="possession" /> <span class="checkmark"></span> Possession
+              </label>
+              <label class="sim-tactic-check">
+                <input type="checkbox" value="long_ball" /> <span class="checkmark"></span> Long Ball
+              </label>
+              <label class="sim-tactic-check">
+                <input type="checkbox" value="wing_play" /> <span class="checkmark"></span> Wing Play
+              </label>
+            </div>
+          </div>
+
+          <!-- Substitution -->
+          <div class="sim-editor-group sim-editor-wide">
+            <label><span class="control-icon">🔄</span> Substitution</label>
+            <div class="sim-sub-row">
+              <div class="sub-field">
+                <label>OUT</label>
+                <select id="sim-sub-out" class="styled-select sub-select"><option value="">-- Select --</option></select>
+              </div>
+              <span class="sub-arrow">→</span>
+              <div class="sub-field">
+                <label>IN</label>
+                <select id="sim-sub-in" class="styled-select sub-select"><option value="">-- Select --</option></select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Resume Button -->
+        <button id="sim-resume-btn" class="simulate-btn sim-resume-btn">
+          <span class="sim-btn-inner">
+            <span class="sim-icon">▶</span> RESUME SIMULATION
+          </span>
+          <div class="sim-btn-glow"></div>
+        </button>
       </div>
     </div>
   </div>
