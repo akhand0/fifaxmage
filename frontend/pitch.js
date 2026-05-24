@@ -82,6 +82,11 @@ const PitchRenderer = (() => {
   let tooltipGroup = null;
   let currentFormation = null;
 
+  // Drag-and-drop state
+  let dragTarget = null;        // {marker, circle, num, tooltipG, tooltipBg, tooltipLabel, index}
+  let dragOffset = { x: 0, y: 0 };
+  let customPositions = {};     // index → {x, y} — user-overridden positions
+
   /* ── Create SVG element ── */
   function createSVG() {
     svg = document.createElementNS(NS, 'svg');
@@ -271,6 +276,65 @@ const PitchRenderer = (() => {
     return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
   }
 
+  /* ── SVG coordinate helpers for drag ── */
+  function screenToSVG(svgEl, clientX, clientY) {
+    const pt = svgEl.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const svgPt = pt.matrixTransform(svgEl.getScreenCTM().inverse());
+    return { x: svgPt.x, y: svgPt.y };
+  }
+
+  function onDragStart(e, i, circle, num, tooltipG, tooltipBg, tooltipLabel) {
+    e.preventDefault();
+    e.stopPropagation();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const svgPt = screenToSVG(svg, clientX, clientY);
+    const cx = parseFloat(circle.getAttribute('cx'));
+    const cy = parseFloat(circle.getAttribute('cy'));
+    dragTarget = { index: i, circle, num, tooltipG, tooltipBg, tooltipLabel };
+    dragOffset = { x: svgPt.x - cx, y: svgPt.y - cy };
+    tooltipG.style.opacity = '1';
+    circle.setAttribute('r', 2.6); // enlarge while dragging
+    circle.setAttribute('stroke-width', '0.5');
+  }
+
+  function onDragMove(e) {
+    if (!dragTarget) return;
+    e.preventDefault();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const svgPt = screenToSVG(svg, clientX, clientY);
+    let nx = Math.max(2, Math.min(W - 2, svgPt.x - dragOffset.x));
+    let ny = Math.max(2, Math.min(H - 2, svgPt.y - dragOffset.y));
+
+    const { circle, num, tooltipBg, tooltipLabel } = dragTarget;
+    circle.setAttribute('cx', nx);
+    circle.setAttribute('cy', ny);
+    num.setAttribute('x', nx);
+    num.setAttribute('y', ny + 0.6);
+
+    // Move tooltip
+    const tw = parseFloat(tooltipBg.getAttribute('width'));
+    tooltipBg.setAttribute('x', nx - tw / 2);
+    tooltipBg.setAttribute('y', ny - 5.5);
+    tooltipLabel.setAttribute('x', nx);
+    tooltipLabel.setAttribute('y', ny - 3.4);
+  }
+
+  function onDragEnd() {
+    if (!dragTarget) return;
+    const { index, circle, tooltipG } = dragTarget;
+    const nx = parseFloat(circle.getAttribute('cx'));
+    const ny = parseFloat(circle.getAttribute('cy'));
+    customPositions[index] = { x: nx, y: ny };
+    circle.setAttribute('r', 2.2);
+    circle.setAttribute('stroke-width', '0.35');
+    tooltipG.style.opacity = '0';
+    dragTarget = null;
+  }
+
   /* ── Render Formation ── */
   function renderFormation(formation, players, teamColor, teamColorAlt) {
     const preset = FORMATIONS[formation];
@@ -285,15 +349,34 @@ const PitchRenderer = (() => {
     const positions = preset.positions;
     const labels = preset.labels;
 
+    // Remove old drag listeners from SVG
+    if (svg) {
+      svg.removeEventListener('mousemove', onDragMove);
+      svg.removeEventListener('mouseup', onDragEnd);
+      svg.removeEventListener('mouseleave', onDragEnd);
+      svg.removeEventListener('touchmove', onDragMove);
+      svg.removeEventListener('touchend', onDragEnd);
+      // Attach fresh listeners
+      svg.addEventListener('mousemove', onDragMove);
+      svg.addEventListener('mouseup', onDragEnd);
+      svg.addEventListener('mouseleave', onDragEnd);
+      svg.addEventListener('touchmove', onDragMove, { passive: false });
+      svg.addEventListener('touchend', onDragEnd);
+    }
+
     players.forEach((player, i) => {
       if (i >= positions.length) return;
-      const [x, y] = positions[i];
+      // Use custom position if user dragged, otherwise use preset
+      const pos = customPositions[i] || { x: positions[i][0], y: positions[i][1] };
+      const x = pos.x;
+      const y = pos.y;
       const color = i === 0 ? (teamColorAlt || '#ff9800') : (teamColor || '#42a5f5');
 
       // Player circle
       const g = document.createElementNS(NS, 'g');
       g.setAttribute('class', 'player-marker');
       g.setAttribute('data-index', i);
+      g.style.cursor = 'grab';
 
       const c = document.createElementNS(NS, 'circle');
       c.setAttribute('cx', x);
@@ -349,16 +432,33 @@ const PitchRenderer = (() => {
       tooltipG.append(tooltipBg, tooltipLabel);
       tooltipGroup.append(tooltipG);
 
-      // Hover events
-      g.addEventListener('mouseenter', () => { tooltipG.style.opacity = '1'; });
-      g.addEventListener('mouseleave', () => { tooltipG.style.opacity = '0'; });
+      // Drag events
+      g.addEventListener('mousedown', (e) => onDragStart(e, i, c, num, tooltipG, tooltipBg, tooltipLabel));
+      g.addEventListener('touchstart', (e) => onDragStart(e, i, c, num, tooltipG, tooltipBg, tooltipLabel), { passive: false });
+
+      // Hover events (only when not dragging)
+      g.addEventListener('mouseenter', () => { if (!dragTarget) tooltipG.style.opacity = '1'; });
+      g.addEventListener('mouseleave', () => { if (!dragTarget) tooltipG.style.opacity = '0'; });
     });
+  }
+
+  /* ── Reset custom positions (when formation changes) ── */
+  function resetCustomPositions() {
+    customPositions = {};
+  }
+
+  /* ── Get custom positions for simulation context ── */
+  function getCustomPositions() {
+    return { ...customPositions };
   }
 
   /* ── Update Formation (with animation) ── */
   function updateFormation(newFormation, players, teamColor, teamColorAlt) {
     const preset = FORMATIONS[newFormation];
     if (!preset) return;
+
+    // Reset custom positions when formation changes
+    customPositions = {};
 
     const markers = playerGroup.querySelectorAll('.player-marker');
 
@@ -568,6 +668,30 @@ const PitchRenderer = (() => {
         shotTargetX = W - 3;
         shotTargetY = H / 2 + (Math.random() - 0.5) * 8;
         _forceBallToZone('att', now);
+        break;
+
+      case 'goal_home':
+        // Home team scores — shot into opponent goal, then celebrate
+        eventDuration = 4500;
+        shotSequenceActive = true;
+        shotPhase = 0;
+        shotTargetX = W - 2;
+        shotTargetY = H / 2 + (Math.random() - 0.5) * 6;
+        _shiftFormation(10, 0);
+        _forceBallToZone('att', now);
+        break;
+
+      case 'goal_away':
+        // Away team scores — ball goes into home goal
+        eventDuration = 4500;
+        shotSequenceActive = true;
+        shotPhase = 0;
+        shotTargetX = 2; // home goal (left side)
+        shotTargetY = H / 2 + (Math.random() - 0.5) * 6;
+        // Opponents push forward
+        simPlayers.forEach(p => {
+          if (p.isOpp) { p.shiftX = -8; p.shiftY = 0; }
+        });
         break;
 
       case 'fulltime':
@@ -1116,6 +1240,8 @@ const PitchRenderer = (() => {
     renderFormation,
     updateFormation,
     getFormations,
+    getCustomPositions,
+    resetCustomPositions,
     FORMATIONS,
     startSimAnimation,
     stopSimAnimation,

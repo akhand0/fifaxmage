@@ -472,21 +472,24 @@ async def api_commentary_stream(request: CommentaryRequest):
 Match: {home} vs {away} (current score: {score})
 The manager of {request.team} makes changes at minute {request.minute}: {changes_text}
 
-Generate EXACTLY 14 commentary lines covering minute {request.minute} through minute 93 (full time).
+Generate EXACTLY 16 commentary lines covering minute {request.minute} through minute 93 (full time).
 Each line must be a JSON object on its own line, with these fields:
 - "min": the match minute (integer, ascending from {request.minute} to 93)
 - "text": dramatic commentary text (one sentence, include emoji at start)
-- "event": one of these pitch animation events: kickoff, settle, chance, press, intensity, halftime, secondhalf, subs, attack, nerves, stoppage, fulltime
+- "event": one of these pitch animation events: kickoff, settle, chance, press, intensity, halftime, secondhalf, subs, attack, nerves, stoppage, fulltime, goal_home, goal_away
+
+IMPORTANT event rules:
+- Use "goal_home" when {home} scores a goal. Use "goal_away" when {away} scores.
+- Include 1-3 goals total (use goal_home or goal_away). Goals should have exciting "GOOOAL!" style text.
+- Include at least 2 "chance" events (near misses / shots saved).
+- The last line must have "event":"fulltime" at minute 93.
+- If minute {request.minute} < 45, include a "halftime" event around minute 45.
 
 Space the minutes roughly evenly. Reference the actual teams, players, formation changes, and tactical shifts.
 Make it feel like a real broadcast — build tension, describe key moments, react to the tactical changes.
-
 The first line should be about the changes being made.
-Include at least 2 "chance" events (shots on goal).
-The last line must have "event":"fulltime" at minute 93.
-If minute {request.minute} < 45, include a "halftime" event around minute 45.
 
-Output ONLY the 14 JSON lines, nothing else. No markdown, no code fences, no extra text."""
+Output ONLY the 16 JSON lines, nothing else. No markdown, no code fences, no extra text."""
 
     async def generate_commentary():
         try:

@@ -558,6 +558,10 @@ const App = (() => {
   let commentaryLines = [];       // AI-generated lines received so far
   let commentaryStreamDone = false;
 
+  // Live simulation score tracking
+  let simHomeScore = 0;
+  let simAwayScore = 0;
+
   // Start AI commentary stream in the background
   function startCommentaryStream(minute, changes) {
     commentaryLines = [];
@@ -664,6 +668,10 @@ const App = (() => {
       $('sim-minute-display').textContent = `${minute}'`;
       $('sim-commentary').innerHTML = '<p class="sim-comment active">🧠 AI is analysing your tactics…</p>';
       simulationSegments = [];
+      // Initialize live score from match state at this minute
+      simHomeScore = selectedMatch.home_score;
+      simAwayScore = selectedMatch.away_score;
+      $('sim-live-score').textContent = `${simHomeScore} - ${simAwayScore}`;
     } else {
       addSimComment(`🔄 Strategy changed at ${minute}' — simulation resuming…`);
     }
@@ -693,7 +701,7 @@ const App = (() => {
       // Show AI lines as they arrive during warmup (no minute gating)
       if (!usingFallback && warmupShown < commentaryLines.length) {
         const line = commentaryLines[warmupShown];
-        addSimComment(line.text);
+        addSimComment(line.text, line.event);
         warmupShown++;
         shownCount = warmupShown;
       }
@@ -749,7 +757,7 @@ const App = (() => {
         if (usingFallback) {
           while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].min <= currentMin) {
             const comment = FALLBACK_COMMENTS[fallbackIndex];
-            addSimComment(comment.text);
+            addSimComment(comment.text, comment.event);
             if (comment.event) PitchRenderer.triggerSimEvent(comment.event);
             fallbackIndex++;
           }
@@ -758,7 +766,7 @@ const App = (() => {
           while (shownCount < commentaryLines.length) {
             const line = commentaryLines[shownCount];
             if (line.min > currentMin) break;
-            addSimComment(line.text);
+            addSimComment(line.text, line.event);
             if (line.event) PitchRenderer.triggerSimEvent(line.event);
             shownCount++;
           }
@@ -784,15 +792,31 @@ const App = (() => {
     }, isResume ? 0 : SIM_WARMUP_MS); // skip warmup on resume
   }
 
-  function addSimComment(text) {
+  function addSimComment(text, eventType) {
     const container = $('sim-commentary');
     const prev = container.querySelector('.sim-comment.active');
     if (prev) prev.classList.remove('active');
 
     const p = document.createElement('p');
     p.className = 'sim-comment active';
-    if (text.includes('⚽') || text.includes('GOAL') || text.includes('goal')) p.classList.add('goal');
-    if (text.includes('🟨') || text.includes('card') || text.includes('🟥')) p.classList.add('card');
+
+    // Detect goals and update live score
+    if (eventType === 'goal_home' || eventType === 'goal_away') {
+      p.classList.add('goal');
+      if (eventType === 'goal_home') {
+        simHomeScore++;
+      } else {
+        simAwayScore++;
+      }
+      // Update the live scoreboard
+      $('sim-live-score').textContent = `${simHomeScore} - ${simAwayScore}`;
+      // Flash the score
+      $('sim-live-score').classList.add('score-flash');
+      setTimeout(() => $('sim-live-score').classList.remove('score-flash'), 1500);
+    } else if (text.includes('🟨') || text.includes('card') || text.includes('🟥')) {
+      p.classList.add('card');
+    }
+
     p.textContent = text;
     container.appendChild(p);
 
