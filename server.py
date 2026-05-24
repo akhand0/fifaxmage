@@ -17,9 +17,9 @@ import asyncio
 import warnings
 warnings.filterwarnings("ignore", category=UserWarning, module="google.adk")
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional
@@ -27,6 +27,7 @@ from typing import Optional
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai.types import Content, Part
+from google import genai
 
 # Import tools for direct API access (no agent needed for basic data)
 from tools.simulation_tools import (
@@ -426,6 +427,142 @@ async def api_simulate(request: SimulationRequest):
             status_code=500,
             detail=f"Simulation failed: {str(e)}"
         )
+
+
+# ──────────────────────────────────────────────────────────────
+# Streaming AI Commentary
+# ──────────────────────────────────────────────────────────────
+
+class CommentaryRequest(BaseModel):
+    match_id: str
+    team: str
+    minute: int
+    changes: dict
+    home_team: str = ""
+    away_team: str = ""
+    home_score: int = 0
+    away_score: int = 0
+
+
+@app.post("/api/commentary/stream")
+async def api_commentary_stream(request: CommentaryRequest):
+    """
+    Stream AI-generated match commentary as Server-Sent Events.
+    Each event is a JSON line with: minute, text, event (pitch action type).
+    """
+    # Build context for the AI
+    changes_parts = []
+    if request.changes.get("formation"):
+        changes_parts.append(f"formation changed to {request.changes['formation']}")
+    if request.changes.get("substitutions"):
+        for sub in request.changes["substitutions"]:
+            changes_parts.append(f"{sub.get('out','')} substituted for {sub.get('in','')}")
+    if request.changes.get("style"):
+        changes_parts.append(f"playing style: {request.changes['style']}")
+    if request.changes.get("instructions"):
+        changes_parts.append(f"instructions: {', '.join(request.changes['instructions'])}")
+    changes_text = "; ".join(changes_parts) if changes_parts else "minor tactical tweaks"
+
+    home = request.home_team or "Home"
+    away = request.away_team or "Away"
+    score = f"{request.home_score}-{request.away_score}"
+
+    prompt = f"""You are a dramatic football match commentator narrating a live tactical simulation.
+
+Match: {home} vs {away} (current score: {score})
+The manager of {request.team} makes changes at minute {request.minute}: {changes_text}
+
+Generate EXACTLY 14 commentary lines covering minute {request.minute} through minute 93 (full time).
+Each line must be a JSON object on its own line, with these fields:
+- "min": the match minute (integer, ascending from {request.minute} to 93)
+- "text": dramatic commentary text (one sentence, include emoji at start)
+- "event": one of these pitch animation events: kickoff, settle, chance, press, intensity, halftime, secondhalf, subs, attack, nerves, stoppage, fulltime
+
+Space the minutes roughly evenly. Reference the actual teams, players, formation changes, and tactical shifts.
+Make it feel like a real broadcast — build tension, describe key moments, react to the tactical changes.
+
+The first line should be about the changes being made.
+Include at least 2 "chance" events (shots on goal).
+The last line must have "event":"fulltime" at minute 93.
+If minute {request.minute} < 45, include a "halftime" event around minute 45.
+
+Output ONLY the 14 JSON lines, nothing else. No markdown, no code fences, no extra text."""
+
+    async def generate_commentary():
+        try:
+            client = genai.Client()
+
+            # Use streaming to get lines as they're generated
+            buffer = ""
+            sent_count = 0
+
+            response = client.models.generate_content_stream(
+                model="gemini-2.5-flash",
+                contents=prompt,
+            )
+
+            for chunk in response:
+                if not chunk.text:
+                    continue
+
+                buffer += chunk.text
+
+                # Try to extract complete JSON lines from buffer
+                while "\n" in buffer:
+                    line, buffer = buffer.split("\n", 1)
+                    line = line.strip().strip(",").strip()
+
+                    # Clean up markdown artifacts
+                    if line.startswith("["):
+                        line = line[1:]
+                    if line.endswith("]"):
+                        line = line[:-1]
+                    line = line.strip().strip(",")
+
+                    if not line.startswith("{"):
+                        continue
+
+                    try:
+                        parsed = json.loads(line)
+                        if "min" in parsed and "text" in parsed and "event" in parsed:
+                            yield f"data: {json.dumps(parsed)}\n\n"
+                            sent_count += 1
+                            # Pace lines so they don't all arrive at once
+                            await asyncio.sleep(0.3)
+                    except json.JSONDecodeError:
+                        continue
+
+            # Process any remaining content in buffer
+            if buffer.strip():
+                line = buffer.strip().strip(",").strip()
+                if line.startswith("["):
+                    line = line[1:]
+                if line.endswith("]"):
+                    line = line[:-1]
+                line = line.strip().strip(",")
+                if line.startswith("{"):
+                    try:
+                        parsed = json.loads(line)
+                        if "min" in parsed and "text" in parsed and "event" in parsed:
+                            yield f"data: {json.dumps(parsed)}\n\n"
+                            sent_count += 1
+                    except json.JSONDecodeError:
+                        pass
+
+            yield "data: {\"done\": true}\n\n"
+
+        except Exception as e:
+            yield f"data: {{\"error\": \"{str(e)}\"}}\n\n"
+
+    return StreamingResponse(
+        generate_commentary(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.post("/api/chat")

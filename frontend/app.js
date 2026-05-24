@@ -535,8 +535,8 @@ const App = (() => {
     };
   }
 
-  // ── Simulation Commentary Lines ──
-  const SIM_COMMENTS = [
+  // ── Fallback Commentary Lines (used if AI stream fails) ──
+  const FALLBACK_COMMENTS = [
     { min: 0,  text: '⚡ Kick-off! The simulation begins…',              event: 'kickoff' },
     { min: 5,  text: '🔄 Teams adjusting to the new tactical setup…',    event: 'settle' },
     { min: 10, text: '📐 Formation is settling in, players finding space', event: 'settle' },
@@ -552,6 +552,92 @@ const App = (() => {
     { min: 88, text: '🔚 Stoppage time approaching, last-gasp drama…',  event: 'stoppage' },
     { min: 93, text: '🏁 Full time! Computing final result…',            event: 'fulltime' },
   ];
+
+  // Active commentary stream controller (for aborting on stop/pause)
+  let commentaryAbortController = null;
+  let commentaryLines = [];       // AI-generated lines received so far
+  let commentaryStreamDone = false;
+
+  // Start AI commentary stream in the background
+  function startCommentaryStream(minute, changes) {
+    commentaryLines = [];
+    commentaryStreamDone = false;
+    commentaryAbortController = new AbortController();
+
+    const body = {
+      match_id: selectedMatch.id,
+      team: selectedMatch[`${selectedTeamSide}_team`],
+      minute,
+      changes,
+      home_team: selectedMatch.home_team,
+      away_team: selectedMatch.away_team,
+      home_score: selectedMatch.home_score,
+      away_score: selectedMatch.away_score,
+    };
+
+    fetch(`${API_BASE}/api/commentary/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: commentaryAbortController.signal,
+    })
+      .then(response => {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        function readChunk() {
+          reader.read().then(({ done, value }) => {
+            if (done) {
+              commentaryStreamDone = true;
+              return;
+            }
+
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop(); // keep incomplete line in buffer
+
+            for (const line of lines) {
+              if (!line.startsWith('data: ')) continue;
+              const jsonStr = line.slice(6).trim();
+              if (!jsonStr) continue;
+
+              try {
+                const data = JSON.parse(jsonStr);
+                if (data.done) {
+                  commentaryStreamDone = true;
+                  return;
+                }
+                if (data.error) {
+                  console.warn('Commentary stream error:', data.error);
+                  commentaryStreamDone = true;
+                  return;
+                }
+                if (data.min != null && data.text && data.event) {
+                  commentaryLines.push(data);
+                }
+              } catch (e) { /* skip malformed */ }
+            }
+
+            readChunk();
+          }).catch(() => {
+            commentaryStreamDone = true;
+          });
+        }
+
+        readChunk();
+      })
+      .catch(() => {
+        commentaryStreamDone = true;
+      });
+  }
+
+  function stopCommentaryStream() {
+    if (commentaryAbortController) {
+      commentaryAbortController.abort();
+      commentaryAbortController = null;
+    }
+  }
 
   function startSimOverlay(minute, isResume = false) {
     const overlay = $('sim-overlay');
@@ -569,16 +655,14 @@ const App = (() => {
     $('sim-live-score').textContent = `${selectedMatch.home_score} - ${selectedMatch.away_score}`;
 
     if (!isResume) {
-      // Fresh start — reset everything
       $('sim-progress-fill').style.width = '0%';
-      $('sim-commentary').innerHTML = '<p class="sim-comment active">⚡ Simulation starting…</p>';
+      $('sim-commentary').innerHTML = '<p class="sim-comment active">⚡ Generating AI commentary…</p>';
       simulationSegments = [];
     } else {
-      // Resuming — add a commentary line
       addSimComment(`🔄 Strategy changed at ${minute}' — simulation resuming…`);
     }
 
-    // Get current formation + lineup for the selected team side
+    // Get current formation + lineup
     const formation = isResume ? $('sim-formation-select').value : $('formation-select').value;
     const lineup = selectedMatch[`${selectedTeamSide}_lineup`];
     const teamName = selectedMatch[`${selectedTeamSide}_team`];
@@ -593,42 +677,73 @@ const App = (() => {
       colors.alt,
     );
 
-    // Animate the progress bar and commentary
-    // Scale duration based on remaining minutes (fewer minutes = shorter animation)
-    const minutesRemaining = 90 - minute;
-    simTotalDuration = Math.max(4000, (minutesRemaining / 90) * 12000);
-    simStartTime = performance.now();
-    simStartMinute = minute;
-    let commentIndex = 0;
+    // Start AI commentary stream (runs in background)
+    const changes = gatherChanges();
+    startCommentaryStream(minute, changes);
 
-    // Find the first relevant commentary line for this start minute
-    while (commentIndex < SIM_COMMENTS.length && SIM_COMMENTS[commentIndex].min < minute) {
-      commentIndex++;
+    // Track which commentary lines we've shown
+    let shownCount = 0;
+    let usingFallback = false;
+    let fallbackIndex = 0;
+    // Find first relevant fallback line
+    while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].min < minute) {
+      fallbackIndex++;
     }
 
+    // Fallback timeout: if no AI lines arrive within 15s, switch to static
+    const fallbackTimeout = setTimeout(() => {
+      if (shownCount === 0 && commentaryLines.length === 0) {
+        usingFallback = true;
+      }
+    }, 15000);
+
+    simStartTime = performance.now();
+    simStartMinute = minute;
+    // Slower simulation: ~25 seconds for full 90 minutes
+    const minutesRemaining = 93 - minute;
+    simTotalDuration = Math.max(8000, (minutesRemaining / 93) * 28000);
+
     function tickSim() {
-      if (isPaused) return; // Stop ticking when paused
+      if (isPaused) return;
 
       const elapsed = performance.now() - simStartTime;
       const progress = Math.min(elapsed / simTotalDuration, 1);
-      const currentMin = Math.floor(minute + (90 - minute) * progress);
+      const currentMin = Math.floor(minute + (93 - minute) * progress);
 
-      // Calculate overall progress (from original start to 90)
-      const overallProgress = (currentMin / 90) * 100;
+      // Update progress bar
+      const overallProgress = (currentMin / 93) * 100;
       $('sim-progress-fill').style.width = `${overallProgress}%`;
-
-      // Update minute display
       $('sim-minute-display').textContent = `${currentMin}'`;
 
-      // Show commentary based on simulated minute and trigger pitch events
-      while (commentIndex < SIM_COMMENTS.length && SIM_COMMENTS[commentIndex].min <= currentMin) {
-        const comment = SIM_COMMENTS[commentIndex];
-        addSimComment(comment.text);
-        // Sync pitch animation with commentary event
-        if (comment.event) {
-          PitchRenderer.triggerSimEvent(comment.event);
+      if (usingFallback) {
+        // Use static fallback commentary
+        while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].min <= currentMin) {
+          const comment = FALLBACK_COMMENTS[fallbackIndex];
+          addSimComment(comment.text);
+          if (comment.event) PitchRenderer.triggerSimEvent(comment.event);
+          fallbackIndex++;
         }
-        commentIndex++;
+      } else {
+        // Use AI-streamed commentary — show lines as they arrive when minute matches
+        while (shownCount < commentaryLines.length) {
+          const line = commentaryLines[shownCount];
+          if (line.min > currentMin) break; // not time yet
+          addSimComment(line.text);
+          if (line.event) PitchRenderer.triggerSimEvent(line.event);
+          shownCount++;
+        }
+
+        // If stream is done but we haven't received enough lines, fill remaining with fallback
+        if (commentaryStreamDone && shownCount >= commentaryLines.length && currentMin < 90) {
+          // Check if we have any un-shown fallback lines for remaining minutes
+          while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].min <= currentMin) {
+            fallbackIndex++; // skip past already-covered minutes
+          }
+          // Switch to fallback for the rest
+          if (fallbackIndex < FALLBACK_COMMENTS.length) {
+            usingFallback = true;
+          }
+        }
       }
 
       if (progress < 1) {
@@ -641,20 +756,19 @@ const App = (() => {
 
   function addSimComment(text) {
     const container = $('sim-commentary');
-    // Remove active class from previous
     const prev = container.querySelector('.sim-comment.active');
     if (prev) prev.classList.remove('active');
 
     const p = document.createElement('p');
     p.className = 'sim-comment active';
-    if (text.includes('⚽') || text.includes('GOAL')) p.classList.add('goal');
-    if (text.includes('🟨') || text.includes('card')) p.classList.add('card');
+    if (text.includes('⚽') || text.includes('GOAL') || text.includes('goal')) p.classList.add('goal');
+    if (text.includes('🟨') || text.includes('card') || text.includes('🟥')) p.classList.add('card');
     p.textContent = text;
     container.appendChild(p);
 
-    // Keep only last 3 comments visible
+    // Keep only last 4 comments visible
     const comments = container.querySelectorAll('.sim-comment');
-    if (comments.length > 3) {
+    if (comments.length > 4) {
       comments[0].remove();
     }
 
@@ -666,6 +780,7 @@ const App = (() => {
       cancelAnimationFrame(simAnimFrameId);
       simAnimFrameId = null;
     }
+    stopCommentaryStream();
     isPaused = false;
     PitchRenderer.stopSimAnimation();
     const overlay = $('sim-overlay');
