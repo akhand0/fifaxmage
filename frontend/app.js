@@ -639,6 +639,11 @@ const App = (() => {
     }
   }
 
+  // Warmup delay: show commentary for 10s before pitch animation starts
+  const SIM_WARMUP_MS = 10000;
+  let warmupTimerId = null;
+  let preSimCommentTimerId = null;
+
   function startSimOverlay(minute, isResume = false) {
     const overlay = $('sim-overlay');
     overlay.classList.remove('hidden');
@@ -656,7 +661,8 @@ const App = (() => {
 
     if (!isResume) {
       $('sim-progress-fill').style.width = '0%';
-      $('sim-commentary').innerHTML = '<p class="sim-comment active">⚡ Generating AI commentary…</p>';
+      $('sim-minute-display').textContent = `${minute}'`;
+      $('sim-commentary').innerHTML = '<p class="sim-comment active">🧠 AI is analysing your tactics…</p>';
       simulationSegments = [];
     } else {
       addSimComment(`🔄 Strategy changed at ${minute}' — simulation resuming…`);
@@ -668,16 +674,7 @@ const App = (() => {
     const teamName = selectedMatch[`${selectedTeamSide}_team`];
     const colors = TEAM_COLORS[teamName] || { primary: '#42a5f5', alt: '#ff9800' };
 
-    // Start the animated pitch
-    PitchRenderer.startSimAnimation(
-      'sim-pitch-container',
-      formation,
-      lineup,
-      colors.primary,
-      colors.alt,
-    );
-
-    // Start AI commentary stream (runs in background)
+    // Start AI commentary stream immediately (runs in background, buffering lines)
     const changes = gatherChanges();
     startCommentaryStream(minute, changes);
 
@@ -685,73 +682,106 @@ const App = (() => {
     let shownCount = 0;
     let usingFallback = false;
     let fallbackIndex = 0;
-    // Find first relevant fallback line
     while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].min < minute) {
       fallbackIndex++;
     }
 
-    // Fallback timeout: if no AI lines arrive within 15s, switch to static
+    // ── Phase 1: Warmup — show early AI commentary for 10s before pitch starts ──
+    let warmupShown = 0;
+
+    function tickWarmup() {
+      // Show AI lines as they arrive during warmup (no minute gating)
+      if (!usingFallback && warmupShown < commentaryLines.length) {
+        const line = commentaryLines[warmupShown];
+        addSimComment(line.text);
+        warmupShown++;
+        shownCount = warmupShown;
+      }
+      preSimCommentTimerId = requestAnimationFrame(tickWarmup);
+    }
+    preSimCommentTimerId = requestAnimationFrame(tickWarmup);
+
+    // Fallback timeout: if no AI lines arrive within warmup period, switch to static
     const fallbackTimeout = setTimeout(() => {
       if (shownCount === 0 && commentaryLines.length === 0) {
         usingFallback = true;
       }
-    }, 15000);
+    }, SIM_WARMUP_MS);
 
-    simStartTime = performance.now();
-    simStartMinute = minute;
-    // Slower simulation: ~25 seconds for full 90 minutes
-    const minutesRemaining = 93 - minute;
-    simTotalDuration = Math.max(8000, (minutesRemaining / 93) * 28000);
+    // ── Phase 2: After warmup, start pitch animation + progress bar ──
+    warmupTimerId = setTimeout(() => {
+      // Stop warmup commentary ticker
+      if (preSimCommentTimerId) {
+        cancelAnimationFrame(preSimCommentTimerId);
+        preSimCommentTimerId = null;
+      }
 
-    function tickSim() {
-      if (isPaused) return;
+      // Now start the animated pitch
+      PitchRenderer.startSimAnimation(
+        'sim-pitch-container',
+        formation,
+        lineup,
+        colors.primary,
+        colors.alt,
+      );
 
-      const elapsed = performance.now() - simStartTime;
-      const progress = Math.min(elapsed / simTotalDuration, 1);
-      const currentMin = Math.floor(minute + (93 - minute) * progress);
+      addSimComment('⚡ Kick-off! The simulation begins…');
+      PitchRenderer.triggerSimEvent('kickoff');
 
-      // Update progress bar
-      const overallProgress = (currentMin / 93) * 100;
-      $('sim-progress-fill').style.width = `${overallProgress}%`;
-      $('sim-minute-display').textContent = `${currentMin}'`;
+      simStartTime = performance.now();
+      simStartMinute = minute;
+      // Simulation duration: ~28 seconds for full 90 minutes
+      const minutesRemaining = 93 - minute;
+      simTotalDuration = Math.max(8000, (minutesRemaining / 93) * 28000);
 
-      if (usingFallback) {
-        // Use static fallback commentary
-        while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].min <= currentMin) {
-          const comment = FALLBACK_COMMENTS[fallbackIndex];
-          addSimComment(comment.text);
-          if (comment.event) PitchRenderer.triggerSimEvent(comment.event);
-          fallbackIndex++;
-        }
-      } else {
-        // Use AI-streamed commentary — show lines as they arrive when minute matches
-        while (shownCount < commentaryLines.length) {
-          const line = commentaryLines[shownCount];
-          if (line.min > currentMin) break; // not time yet
-          addSimComment(line.text);
-          if (line.event) PitchRenderer.triggerSimEvent(line.event);
-          shownCount++;
-        }
+      function tickSim() {
+        if (isPaused) return;
 
-        // If stream is done but we haven't received enough lines, fill remaining with fallback
-        if (commentaryStreamDone && shownCount >= commentaryLines.length && currentMin < 90) {
-          // Check if we have any un-shown fallback lines for remaining minutes
+        const elapsed = performance.now() - simStartTime;
+        const progress = Math.min(elapsed / simTotalDuration, 1);
+        const currentMin = Math.floor(minute + (93 - minute) * progress);
+
+        // Update progress bar
+        const overallProgress = (currentMin / 93) * 100;
+        $('sim-progress-fill').style.width = `${overallProgress}%`;
+        $('sim-minute-display').textContent = `${currentMin}'`;
+
+        if (usingFallback) {
           while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].min <= currentMin) {
-            fallbackIndex++; // skip past already-covered minutes
+            const comment = FALLBACK_COMMENTS[fallbackIndex];
+            addSimComment(comment.text);
+            if (comment.event) PitchRenderer.triggerSimEvent(comment.event);
+            fallbackIndex++;
           }
-          // Switch to fallback for the rest
-          if (fallbackIndex < FALLBACK_COMMENTS.length) {
-            usingFallback = true;
+        } else {
+          // Show remaining AI commentary lines gated by simulated minute
+          while (shownCount < commentaryLines.length) {
+            const line = commentaryLines[shownCount];
+            if (line.min > currentMin) break;
+            addSimComment(line.text);
+            if (line.event) PitchRenderer.triggerSimEvent(line.event);
+            shownCount++;
           }
+
+          // Fill remaining with fallback if stream ended early
+          if (commentaryStreamDone && shownCount >= commentaryLines.length && currentMin < 90) {
+            while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].min <= currentMin) {
+              fallbackIndex++;
+            }
+            if (fallbackIndex < FALLBACK_COMMENTS.length) {
+              usingFallback = true;
+            }
+          }
+        }
+
+        if (progress < 1) {
+          simAnimFrameId = requestAnimationFrame(tickSim);
         }
       }
 
-      if (progress < 1) {
-        simAnimFrameId = requestAnimationFrame(tickSim);
-      }
-    }
+      simAnimFrameId = requestAnimationFrame(tickSim);
 
-    simAnimFrameId = requestAnimationFrame(tickSim);
+    }, isResume ? 0 : SIM_WARMUP_MS); // skip warmup on resume
   }
 
   function addSimComment(text) {
@@ -779,6 +809,14 @@ const App = (() => {
     if (simAnimFrameId) {
       cancelAnimationFrame(simAnimFrameId);
       simAnimFrameId = null;
+    }
+    if (warmupTimerId) {
+      clearTimeout(warmupTimerId);
+      warmupTimerId = null;
+    }
+    if (preSimCommentTimerId) {
+      cancelAnimationFrame(preSimCommentTimerId);
+      preSimCommentTimerId = null;
     }
     stopCommentaryStream();
     isPaused = false;
