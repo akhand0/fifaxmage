@@ -8,6 +8,43 @@ const PitchRenderer = (() => {
   const H = 65;
   const NS = 'http://www.w3.org/2000/svg';
 
+  // HUD Dynamic Activity Feed
+  function updateLiveHUD(player, actionText) {
+    const nameEl = document.getElementById('sim-active-player-name');
+    const actionEl = document.getElementById('sim-active-player-action');
+    const avatarEl = document.getElementById('sim-active-avatar');
+    const cardEl = document.getElementById('sim-active-player-card');
+    
+    if (!nameEl || !actionEl) return;
+    
+    if (player) {
+      nameEl.textContent = player.name + (player.number ? ` (#${player.number})` : '');
+      actionEl.textContent = actionText;
+      
+      if (player.isOpp) {
+        avatarEl.textContent = '🔴';
+        avatarEl.style.borderColor = '#ef5350';
+        avatarEl.style.boxShadow = '0 0 10px rgba(239, 83, 80, 0.3)';
+      } else if (player.isGK) {
+        avatarEl.textContent = '🧤';
+        avatarEl.style.borderColor = '#ff9800';
+        avatarEl.style.boxShadow = '0 0 10px rgba(255, 152, 0, 0.3)';
+      } else {
+        avatarEl.textContent = '🏃';
+        avatarEl.style.borderColor = 'var(--accent-green)';
+        avatarEl.style.boxShadow = '0 0 10px rgba(0, 230, 118, 0.3)';
+      }
+      if (cardEl) cardEl.classList.remove('empty');
+    } else {
+      nameEl.textContent = 'Midfield Battle';
+      actionEl.textContent = actionText || 'Contesting possession in the center circle...';
+      avatarEl.textContent = '⚽';
+      avatarEl.style.borderColor = 'var(--glass-border)';
+      avatarEl.style.boxShadow = 'none';
+      if (cardEl) cardEl.classList.add('empty');
+    }
+  }
+
   // Formation position presets — positions as [x, y]
   // Viewed from left to right: GK at left, attackers at right
   const FORMATIONS = {
@@ -571,6 +608,11 @@ const PitchRenderer = (() => {
   let shotTargetX = 0;
   let shotTargetY = 0;
 
+  // Slide tackle details
+  let tackleTarget = null;
+  let tackleClasher = null;
+  let tackleSteal = false;
+
   // Trigger a commentary-synced event on the pitch
   function triggerSimEvent(eventType) {
     const now = performance.now();
@@ -700,6 +742,18 @@ const PitchRenderer = (() => {
         _resetToCenter(now);
         break;
 
+      case 'injury':
+        // A player goes down injured!
+        eventDuration = 4000;
+        _triggerInjuryEvent(now);
+        break;
+
+      case 'tackle':
+        // A fierce slide tackle!
+        eventDuration = 2500;
+        _triggerTackleEvent(now);
+        break;
+
       default:
         eventDuration = 2000;
         break;
@@ -766,6 +820,145 @@ const PitchRenderer = (() => {
       p.shiftX = (W / 2 - p.baseX) * 0.3;
       p.shiftY = (H / 2 - p.baseY) * 0.2;
     });
+  }
+
+  // Helper: trigger an injury event visually on the pitch
+  function _triggerInjuryEvent(now) {
+    // Find a random home player (excluding goalie) to go down injured
+    const fieldPlayers = simPlayers.filter(p => !p.isOpp && !p.isGK);
+    if (fieldPlayers.length === 0) return;
+    const injuredPlayer = fieldPlayers[Math.floor(Math.random() * fieldPlayers.length)];
+    
+    // Set injury state
+    injuredPlayer.isInjured = true;
+    
+    // Save original player colors to restore later
+    const originalFill = injuredPlayer.circle.getAttribute('fill');
+    injuredPlayer.originalFill = originalFill;
+    
+    // Change color to grey (injured)
+    injuredPlayer.circle.setAttribute('fill', '#90a4ae');
+    
+    // Create medical icon above player
+    const medIcon = document.createElementNS(NS, 'text');
+    medIcon.setAttribute('x', injuredPlayer.curX);
+    medIcon.setAttribute('y', injuredPlayer.curY - 3.5);
+    medIcon.setAttribute('text-anchor', 'middle');
+    medIcon.setAttribute('font-size', '3.5');
+    medIcon.setAttribute('class', 'sim-med-icon');
+    medIcon.textContent = '🏥';
+    
+    // Add flashing styling
+    const defs = svg.querySelector('defs');
+    if (defs && !svg.querySelector('#medFlashStyle')) {
+      const style = document.createElementNS(NS, 'style');
+      style.setAttribute('id', 'medFlashStyle');
+      style.textContent = `
+        @keyframes medFlash {
+          0%, 100% { opacity: 0.3; transform: scale(0.9); }
+          50% { opacity: 1; transform: scale(1.2); }
+        }
+        .sim-med-icon { animation: medFlash 1.5s ease-in-out infinite; transform-origin: center; }
+      `;
+      defs.append(style);
+    }
+    
+    svg.append(medIcon);
+    
+    // Roll the ball to a halt near the player
+    possessor = null;
+    passTarget = null;
+    passStartTime = now;
+    passDuration = 1000;
+    passFromX = parseFloat(simBall.getAttribute('cx'));
+    passFromY = parseFloat(simBall.getAttribute('cy'));
+    passToX = injuredPlayer.curX + (Math.random() * 6 - 3);
+    passToY = injuredPlayer.curY + (Math.random() * 6 - 3);
+    passMidX = (passFromX + passToX) / 2;
+    passMidY = (passFromY + passToY) / 2;
+
+    // Clear injury after 4s
+    setTimeout(() => {
+      injuredPlayer.isInjured = false;
+      if (injuredPlayer.originalFill) {
+        injuredPlayer.circle.setAttribute('fill', injuredPlayer.originalFill);
+      }
+      medIcon.remove();
+    }, 4000);
+  }
+
+  // Helper: trigger a tackle event visually on the pitch
+  function _triggerTackleEvent(now) {
+    // We need a ball possessor and an opponent to tackle them
+    if (!possessor) {
+      // Force ball to a random player first
+      const starters = simPlayers.filter(p => !p.isOpp && !p.isGK);
+      possessor = starters[Math.floor(Math.random() * starters.length)];
+    }
+    
+    // Find the closest opponent
+    const opponents = simPlayers.filter(p => p.isOpp);
+    let closestOpp = opponents[0];
+    let minDist = 999;
+    opponents.forEach(opp => {
+      const dist = Math.hypot(opp.curX - possessor.curX, opp.curY - possessor.curY);
+      if (dist < minDist) {
+        minDist = dist;
+        closestOpp = opp;
+      }
+    });
+
+    if (!closestOpp) return;
+
+    // Populate slide tackle details
+    const opponentSteals = Math.random() < 0.5;
+    tackleTarget = possessor;
+    tackleClasher = closestOpp;
+    tackleSteal = opponentSteals;
+
+    // Move opponent directly to possessor position (sliding tackle)
+    closestOpp.curX = possessor.curX + (Math.random() * 2 - 1);
+    closestOpp.curY = possessor.curY + (Math.random() * 2 - 1);
+    closestOpp.circle.setAttribute('cx', closestOpp.curX);
+    closestOpp.circle.setAttribute('cy', closestOpp.curY);
+
+    // Create a tackle clash explosion text element
+    const clash = document.createElementNS(NS, 'text');
+    clash.setAttribute('x', possessor.curX);
+    clash.setAttribute('y', possessor.curY + 1);
+    clash.setAttribute('text-anchor', 'middle');
+    clash.setAttribute('font-size', '4.5');
+    clash.textContent = '💥';
+    svg.append(clash);
+
+    // Remove clash text shortly
+    setTimeout(() => clash.remove(), 800);
+
+    // Tackling success/fail: 50% chance ball is loose, 50% chance opponent steals possession
+    
+    passFromX = possessor.curX;
+    passFromY = possessor.curY;
+    possessor = null;
+    passTarget = null;
+    passStartTime = now;
+    passDuration = 800;
+
+    if (opponentSteals) {
+      // Opponent steals ball
+      passToX = closestOpp.curX;
+      passToY = closestOpp.curY;
+      passMidX = (passFromX + passToX) / 2;
+      passMidY = (passFromY + passToY) / 2;
+      setTimeout(() => {
+        if (simRunning) possessor = closestOpp;
+      }, 800);
+    } else {
+      // Loose ball bounce
+      passToX = Math.max(5, Math.min(W - 5, passFromX + (Math.random() * 24 - 12)));
+      passToY = Math.max(5, Math.min(H - 5, passFromY + (Math.random() * 24 - 12)));
+      passMidX = (passFromX + passToX) / 2 + (Math.random() * 6 - 3);
+      passMidY = (passFromY + passToY) / 2 + (Math.random() * 6 - 3);
+    }
   }
 
   // Player zone classification for pass sequencing
@@ -965,6 +1158,8 @@ const PitchRenderer = (() => {
       simPlayers.push({
         circle: c, num, baseX: bx, baseY: by,
         curX: bx, curY: by, isGK: i === 0, isOpp: false, idx: i,
+        name: player.name || `Player ${i + 1}`,
+        number: player.number || (i + 1),
         // Per-player drift parameters (unique rhythm)
         driftPhase: Math.random() * Math.PI * 2,
         driftSpeed: 0.4 + Math.random() * 0.4,
@@ -985,10 +1180,18 @@ const PitchRenderer = (() => {
       c.setAttribute('fill', 'rgba(239,83,80,0.5)');
       c.setAttribute('stroke', 'rgba(255,255,255,0.3)');
       c.setAttribute('stroke-width', '0.25');
+      let oppName = "Opponent Player";
+      if (i === 0) oppName = "Opponent Goalkeeper";
+      else if (i <= 4) oppName = "Opponent Defender";
+      else if (i <= 8) oppName = "Opponent Midfielder";
+      else oppName = "Opponent Forward";
+
       playerGroup.append(c);
       simPlayers.push({
         circle: c, num: null, baseX: ox, baseY: oy,
         curX: ox, curY: oy, isGK: i === 0, isOpp: true, idx: i,
+        name: oppName,
+        number: (i + 1),
         driftPhase: Math.random() * Math.PI * 2,
         driftSpeed: 0.3 + Math.random() * 0.3,
         driftRange: i === 0 ? 1.2 : 2 + Math.random() * 1.5,
@@ -1080,8 +1283,28 @@ const PitchRenderer = (() => {
         targetY = p.curY;
       }
 
-      // Smooth interpolation — faster during intense events
-      const lerpRate = (activeEvent === 'intensity' || activeEvent === 'attack') ? 0.06 : 0.04;
+      // Injured player: stay absolutely still!
+      if (p.isInjured) {
+        targetX = p.curX;
+        targetY = p.curY;
+      }
+
+      // Goalkeeper diving physics on shot sequence
+      if (p.isGK && shotSequenceActive && shotPhase === 1) {
+        const isOppGKShot = p.isOpp && shotTargetX > W / 2;
+        const isHomeGKShot = !p.isOpp && shotTargetX < W / 2;
+        
+        if (isOppGKShot || isHomeGKShot) {
+          targetX = p.baseX; // stay on the goal line
+          targetY = shotTargetY; // dive directly toward shot Y!
+        }
+      }
+
+      // Smooth interpolation — faster during intense events, and ultra-fast for diving GKs!
+      let lerpRate = (activeEvent === 'intensity' || activeEvent === 'attack') ? 0.06 : 0.04;
+      if (p.isGK && shotSequenceActive && shotPhase === 1) {
+        lerpRate = 0.18; // explosive dive!
+      }
       p.curX += (targetX - p.curX) * lerpRate;
       p.curY += (targetY - p.curY) * lerpRate;
 
@@ -1217,6 +1440,56 @@ const PitchRenderer = (() => {
       const trailY = parseFloat(simBallTrail.getAttribute('cy'));
       simBallTrail.setAttribute('cx', trailX + (ballX - trailX) * 0.15);
       simBallTrail.setAttribute('cy', trailY + (ballY - trailY) * 0.15);
+    }
+
+    // ── 3. Update dynamic Live Action HUD in stats sidebar ──
+    if (activeEvent === 'halftime') {
+      updateLiveHUD(null, 'Half-time whistle! 📋 Managers making adjustments...');
+    } else if (activeEvent === 'fulltime') {
+      updateLiveHUD(null, 'Full-time whistle! The match has concluded. 🏁');
+    } else if (activeEvent === 'injury') {
+      const injuredPlayer = simPlayers.find(p => p.isInjured);
+      updateLiveHUD(injuredPlayer, 'goes down injured! Medical team is on the pitch. 🏥');
+    } else if (activeEvent === 'tackle') {
+      if (tackleTarget && tackleClasher) {
+        if (tackleSteal) {
+          updateLiveHUD(tackleClasher, 'wins the ball cleanly with a slide tackle on ' + tackleTarget.name + '! 💥');
+        } else {
+          updateLiveHUD(tackleTarget, 'is dispossessed by ' + tackleClasher.name + ' but the ball rolls loose! 💥');
+        }
+      } else {
+        updateLiveHUD(possessor, 'is dispossessed in a heavy physical clash! 💥');
+      }
+    } else if (shotSequenceActive && possessor) {
+      if (shotPhase === 0) {
+        updateLiveHUD(possessor, 'is rushing into the opponent box with the ball!');
+      } else if (shotPhase === 1) {
+        updateLiveHUD(possessor, 'takes a powerful shot toward goal! ⚡');
+      } else if (shotPhase === 2) {
+        if (activeEvent === 'goal_home') {
+          updateLiveHUD(possessor, 'SCORES!!! ⚽ GOOOOAL!!!');
+        } else if (activeEvent === 'goal_away') {
+          updateLiveHUD(null, 'Opponent team scores! ⚽');
+        } else {
+          updateLiveHUD(possessor, 'shoots just wide! What a close chance!');
+        }
+      }
+    } else if (dwellUntil > now && possessor) {
+      if (possessor.isOpp) {
+        updateLiveHUD(possessor, 'is dribbling and building an opponent attack...');
+      } else if (possessor.isGK) {
+        updateLiveHUD(possessor, 'controls the ball in goal and looks for an outlet...');
+      } else {
+        updateLiveHUD(possessor, 'controls the ball and dribbles forward...');
+      }
+    } else if (passTarget && passStartTime > 0 && possessor) {
+      if (possessor.isOpp) {
+        updateLiveHUD(possessor, 'passes the ball deep into midfield ⚽');
+      } else {
+        updateLiveHUD(possessor, 'passes the ball to ' + (passTarget.name || 'a teammate') + ' ⚽');
+      }
+    } else {
+      updateLiveHUD(null, 'High-intensity midfield battle for ball possession...');
     }
 
     simAnimFrame = requestAnimationFrame(simAnimLoop);

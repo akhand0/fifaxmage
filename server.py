@@ -442,6 +442,8 @@ class CommentaryRequest(BaseModel):
     away_team: str = ""
     home_score: int = 0
     away_score: int = 0
+    target_home_score: Optional[int] = None
+    target_away_score: Optional[int] = None
 
 
 @app.post("/api/commentary/stream")
@@ -467,7 +469,24 @@ async def api_commentary_stream(request: CommentaryRequest):
     away = request.away_team or "Away"
     score = f"{request.home_score}-{request.away_score}"
 
-    prompt = f"""You are a dramatic football match commentator narrating a live tactical simulation.
+    target_home = request.target_home_score
+    target_away = request.target_away_score
+
+    goal_rules = ""
+    if target_home is not None and target_away is not None:
+        home_goals_needed = max(0, target_home - request.home_score)
+        away_goals_needed = max(0, target_away - request.away_score)
+
+        goal_rules = f"""- You MUST generate EXACTLY {home_goals_needed} goals for {home} (use "event": "goal_home" for each one).
+- You MUST generate EXACTLY {away_goals_needed} goals for {away} (use "event": "goal_away" for each one).
+- The final score of the match in your commentary must end up being EXACTLY {target_home} for {home} and {target_away} for {away}.
+- Do NOT generate any other goals besides these.
+- Space these goals realistically through the remaining minutes, and describe them dramatically in your commentary."""
+    else:
+        goal_rules = f"""- Use "goal_home" when {home} scores a goal. Use "goal_away" when {away} scores.
+- Include 1-3 goals total."""
+
+    prompt = f"""You are a dramatic, passionate football match commentator narrating a live tactical simulation.
 
 Match: {home} vs {away} (current score: {score})
 The manager of {request.team} makes changes at minute {request.minute}: {changes_text}
@@ -476,18 +495,28 @@ Generate EXACTLY 16 commentary lines covering minute {request.minute} through mi
 Each line must be a JSON object on its own line, with these fields:
 - "min": the match minute (integer, ascending from {request.minute} to 93)
 - "text": dramatic commentary text (one sentence, include emoji at start)
-- "event": one of these pitch animation events: kickoff, settle, chance, press, intensity, halftime, secondhalf, subs, attack, nerves, stoppage, fulltime, goal_home, goal_away
+- "event": one of these pitch animation events: kickoff, settle, chance, press, intensity, halftime, secondhalf, subs, attack, nerves, stoppage, fulltime, goal_home, goal_away, injury, tackle
+
+IMPORTANT COMMENTARY & CREATIVITY RULES:
+1. **Dynamic Goals**: Describe goals with absolute energy! Specify the player scoring, the type of shot (e.g., a bullet header, a thumping volley, a curling free-kick into the top bin), and the teammate who provided the assist.
+   - Example: "⚽ GOOOAL!!! Neymar curls a majestic free-kick into the top corner after a quick assist from Vinicius! absolute bedlam in the stadium!"
+2. **Spectacular Goalkeeper Saves**: In at least 2 'chance' events, describe the goalkeeper making an incredible stop. Name the goalkeeper and detail their save (e.g. diving to tip it wide, diving bravely at the striker's feet, or catching a rocket).
+   - Example: "🧤 SENSATIONAL SAVE! Alisson flies to his top corner and somehow tips the thunderous strike over the bar!"
+3. **Ball Winning & Interceptions**: In 'tackle' or 'press' events, focus on ball winning. Name the defender or midfielder winning the ball back, intercepting a crucial pass, dispossessing the striker, or blocking a goalbound shot.
+   - Example: "💥 WHAT A TACKLE! Casemiro slides in cleanly, dispossesses Messi, wins the ball back, and launches a rapid counter-attack!"
+4. **Emoji Variety**: Always begin the commentary text with a relevant emoji (e.g., ⚽, 🧤, 💥, 🏥, 🏃, 🟨, 🟥, 📋, ⚡, 🏁, ⏱️).
 
 IMPORTANT event rules:
-- Use "goal_home" when {home} scores a goal. Use "goal_away" when {away} scores.
-- Include 1-3 goals total (use goal_home or goal_away). Goals should have exciting "GOOOAL!" style text.
-- Include at least 2 "chance" events (near misses / shots saved).
+{goal_rules}
+- Include at least 2 "chance" events.
+- Include at least 1 "injury" event (e.g. player goes down clutching their hamstring, medical staff rushes on).
+- Include at least 2 "tackle" events (clean interceptions or slide tackles).
 - The last line must have "event":"fulltime" at minute 93.
 - If minute {request.minute} < 45, include a "halftime" event around minute 45.
 
-Space the minutes roughly evenly. Reference the actual teams, players, formation changes, and tactical shifts.
-Make it feel like a real broadcast — build tension, describe key moments, react to the tactical changes.
-The first line should be about the changes being made.
+Space the minutes roughly evenly. Reference the actual team lineups, specific players, formation shifts, and manager tactics.
+Make it feel like a world-class broadcast — build mounting tension, describe physical clashes, and analyze tactical shapes.
+The first line should comment on the changes being made.
 
 Output ONLY the 16 JSON lines, nothing else. No markdown, no code fences, no extra text."""
 

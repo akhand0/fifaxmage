@@ -18,11 +18,20 @@ const App = (() => {
   let simAnimFrameId = null;
   let isPaused = false;
   let pausedMinute = 0;
+  let nextAutoPauseMinute = 0;
+  let initialSimulationStartMinute = 0;
   let simulationSegments = [];
   let simStartTime = 0;
   let simTotalDuration = 12000;
   let simStartMinute = 0;
   let currentSimApiPromise = null;
+  let simSpeedFactor = 150; // default speed multiplier: 150x
+  let currentSimSeconds = 0;
+  let lastTickTime = 0;
+  let shownCount = 0;
+  let usingFallback = false;
+  let fallbackIndex = 0;
+  let warmupTimerId = null;
 
   // Team colors
   const TEAM_COLORS = {
@@ -63,21 +72,10 @@ const App = (() => {
   // DOM refs
   const $ = (id) => document.getElementById(id);
 
-  // Competition metadata
+  // Competition metadata (strictly limited to World Cup)
   const COMP_META = {
     WC2026: { name: 'World Cup 2026', icon: '🏆', local: true },
     WC:     { name: 'World Cup', icon: '🌍' },
-    CL:     { name: 'Champions League', icon: '⭐' },
-    PL:     { name: 'Premier League', icon: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
-    PD:     { name: 'La Liga', icon: '🇪🇸' },
-    BL1:    { name: 'Bundesliga', icon: '🇩🇪' },
-    SA:     { name: 'Serie A', icon: '🇮🇹' },
-    FL1:    { name: 'Ligue 1', icon: '🇫🇷' },
-    EC:     { name: 'Euro Championship', icon: '🇪🇺' },
-    BSA:    { name: 'Brasileirão', icon: '🇧🇷' },
-    DED:    { name: 'Eredivisie', icon: '🇳🇱' },
-    PPL:    { name: 'Primeira Liga', icon: '🇵🇹' },
-    ELC:    { name: 'Championship', icon: '🏴󠁧󠁢󠁥󠁮󠁧󠁿' },
   };
 
   // ── Init ──
@@ -94,7 +92,8 @@ const App = (() => {
     try {
       const res = await fetch(`${API_BASE}/api/live/competitions`);
       const data = await res.json();
-      liveCompetitions = data.competitions || [];
+      // Keep only 'WC' (World Cup) live data from Elasticsearch
+      liveCompetitions = (data.competitions || []).filter(comp => comp.code === 'WC');
     } catch (err) {
       console.log('No live competitions available:', err);
       liveCompetitions = [];
@@ -205,7 +204,7 @@ const App = (() => {
     standings.forEach((s) => {
       const gd = s.goal_difference >= 0 ? `+${s.goal_difference}` : s.goal_difference;
       html += `<tr>
-        <td class="num pos-cell">${s.position}</td>
+        <td class="num pos-cell"><div class="pos-indicator">${s.position}</div></td>
         <td class="team-cell">${s.team}</td>
         <td class="num">${s.played}</td><td class="num">${s.won}</td>
         <td class="num">${s.draw}</td><td class="num">${s.lost}</td>
@@ -230,15 +229,18 @@ const App = (() => {
     scorers.forEach((s) => {
       const row = document.createElement('div');
       row.className = 'scorer-row';
+      
+      const rankClass = s.rank <= 3 ? `top-${s.rank}` : '';
+      
       row.innerHTML = `
-        <span class="scorer-rank ${s.rank <= 3 ? 'top-3' : ''}">${s.rank}</span>
+        <span class="scorer-rank ${rankClass}">${s.rank}</span>
         <div class="scorer-info">
           <div class="scorer-name">${s.player_name}</div>
           <div class="scorer-team">${s.team}</div>
         </div>
         <div class="scorer-stats">
-          <span class="stat-goals">${s.goals} G</span>
-          <span class="stat-assists">${s.assists ?? 0} A</span>
+          <span class="stat-goals">${s.goals} Goals</span>
+          <span class="stat-assists">${s.assists ?? 0} Ast</span>
         </div>
       `;
       container.appendChild(row);
@@ -274,6 +276,9 @@ const App = (() => {
       const statusLabel = m.status === 'IN_PLAY' ? 'LIVE' : m.status;
       const score = m.home_score != null ? `${m.home_score} - ${m.away_score}` : 'vs';
       const matchDate = m.utc_date ? formatDate(m.utc_date.split('T')[0]) : '';
+      
+      const homeFlag = TEAM_FLAGS[m.home_team] || '🏳️';
+      const awayFlag = TEAM_FLAGS[m.away_team] || '🏳️';
 
       card.innerHTML = `
         <div class="match-card-top">
@@ -282,11 +287,22 @@ const App = (() => {
         </div>
         <div class="match-teams">
           <div class="team-info">
-            <span class="team-name">${m.home_team}</span>
+            <div class="flag-wrapper">
+              <span class="team-flag">${homeFlag}</span>
+            </div>
+            <span class="team-name" title="${m.home_team}">${m.home_team}</span>
           </div>
-          <span class="match-score">${score}</span>
+          
+          <div class="vs-badge">
+            <span class="match-score">${score}</span>
+            <span class="vs-text">VS</span>
+          </div>
+          
           <div class="team-info">
-            <span class="team-name">${m.away_team}</span>
+            <div class="flag-wrapper">
+              <span class="team-flag">${awayFlag}</span>
+            </div>
+            <span class="team-name" title="${m.away_team}">${m.away_team}</span>
           </div>
         </div>
         <div class="match-venue">${m.venue || m.competition || ''}</div>
@@ -301,8 +317,8 @@ const App = (() => {
     grid.innerHTML = '';
 
     matches.forEach((m) => {
-      const homeFlag = TEAM_FLAGS[m.home_team] || '';
-      const awayFlag = TEAM_FLAGS[m.away_team] || '';
+      const homeFlag = TEAM_FLAGS[m.home_team] || '🏳️';
+      const awayFlag = TEAM_FLAGS[m.away_team] || '🏳️';
 
       const card = document.createElement('div');
       card.className = 'match-card';
@@ -314,16 +330,26 @@ const App = (() => {
         </div>
         <div class="match-teams">
           <div class="team-info">
-            <span class="team-flag">${homeFlag}</span>
-            <span class="team-name">${m.home_team}</span>
+            <div class="flag-wrapper">
+              <span class="team-flag">${homeFlag}</span>
+            </div>
+            <span class="team-name" title="${m.home_team}">${m.home_team}</span>
           </div>
-          <span class="match-score">${m.home_score} - ${m.away_score}</span>
+          
+          <div class="vs-badge">
+            <span class="match-score">${m.home_score} - ${m.away_score}</span>
+            <span class="vs-text">VS</span>
+          </div>
+          
           <div class="team-info">
-            <span class="team-flag">${awayFlag}</span>
-            <span class="team-name">${m.away_team}</span>
+            <div class="flag-wrapper">
+              <span class="team-flag">${awayFlag}</span>
+            </div>
+            <span class="team-name" title="${m.away_team}">${m.away_team}</span>
           </div>
         </div>
         <div class="match-venue">${m.venue}</div>
+        <div class="match-card-cta">SIMULATE MATCH</div>
       `;
       card.addEventListener('click', () => selectMatch(m.id));
       grid.appendChild(card);
@@ -561,9 +587,10 @@ const App = (() => {
   // Live simulation score tracking
   let simHomeScore = 0;
   let simAwayScore = 0;
+  let simulatedPlaybackEvents = [];
 
   // Start AI commentary stream in the background
-  function startCommentaryStream(minute, changes) {
+  function startCommentaryStream(minute, changes, targetScore) {
     commentaryLines = [];
     commentaryStreamDone = false;
     commentaryAbortController = new AbortController();
@@ -575,8 +602,10 @@ const App = (() => {
       changes,
       home_team: selectedMatch.home_team,
       away_team: selectedMatch.away_team,
-      home_score: selectedMatch.home_score,
-      away_score: selectedMatch.away_score,
+      home_score: (minute === 0) ? 0 : ((matchState && matchState.current_score) ? matchState.current_score.home : 0),
+      away_score: (minute === 0) ? 0 : ((matchState && matchState.current_score) ? matchState.current_score.away : 0),
+      target_home_score: targetScore ? targetScore.home : null,
+      target_away_score: targetScore ? targetScore.away : null,
     };
 
     fetch(`${API_BASE}/api/commentary/stream`, {
@@ -618,6 +647,16 @@ const App = (() => {
                   return;
                 }
                 if (data.min != null && data.text && data.event) {
+                  const minStartSec = data.min * 60;
+                  let lastAssignedSec = minute * 60;
+                  if (commentaryLines.length > 0) {
+                    lastAssignedSec = commentaryLines[commentaryLines.length - 1].gameSecond;
+                  }
+                  let targetSec = minStartSec + Math.floor(Math.random() * 45) + 5; // e.g. between :05 and :50
+                  if (targetSec <= lastAssignedSec) {
+                    targetSec = lastAssignedSec + 1;
+                  }
+                  data.gameSecond = Math.min(targetSec, minStartSec + 59);
                   commentaryLines.push(data);
                 }
               } catch (e) { /* skip malformed */ }
@@ -643,38 +682,54 @@ const App = (() => {
     }
   }
 
-  // Warmup delay: show commentary for 10s before pitch animation starts
-  const SIM_WARMUP_MS = 10000;
-  let warmupTimerId = null;
-  let preSimCommentTimerId = null;
-
   function startSimOverlay(minute, isResume = false) {
     const overlay = $('sim-overlay');
     overlay.classList.remove('hidden');
     overlay.classList.remove('paused');
     isPaused = false;
 
-    // Hide strategy editor, show pause button
+    // Initialize auto-pause interval
+    const autoPauseCheckbox = $('auto-pause-checkbox');
+    const autoPauseEnabled = autoPauseCheckbox ? autoPauseCheckbox.checked : true;
+    if (autoPauseEnabled) {
+      nextAutoPauseMinute = Math.min(90, minute + 15);
+    } else {
+      nextAutoPauseMinute = 99;
+    }
+
+    // Hide strategy editor, show live panels and pause button
     $('sim-strategy-editor').classList.add('hidden');
+    $('sim-action-card').classList.remove('hidden');
+    $('sim-commentary-container').classList.remove('hidden');
     $('sim-pause-btn').style.display = '';
 
     // Set team names
     $('sim-home-name').textContent = selectedMatch.home_team;
     $('sim-away-name').textContent = selectedMatch.away_team;
-    $('sim-live-score').textContent = `${selectedMatch.home_score} - ${selectedMatch.away_score}`;
 
     if (!isResume) {
       $('sim-progress-fill').style.width = '0%';
-      $('sim-minute-display').textContent = `${minute}'`;
-      $('sim-commentary').innerHTML = '<p class="sim-comment active">🧠 AI is analysing your tactics…</p>';
+      $('sim-minute-display').textContent = `${minute.toString().padStart(2, '0')}:00`;
+      $('sim-commentary').innerHTML = '<p class="sim-comment active">🧠 AI is running tactical deep-simulation... analyzing squad chemistry, player attributes and formations...</p>';
       simulationSegments = [];
-      // Initialize live score from match state at this minute
-      simHomeScore = selectedMatch.home_score;
-      simAwayScore = selectedMatch.away_score;
+      
+      // Initialize live score based on starting minute (0-0 for minute 0, or current score at minute M)
+      simHomeScore = (minute === 0) ? 0 : ((matchState && matchState.current_score) ? matchState.current_score.home : 0);
+      simAwayScore = (minute === 0) ? 0 : ((matchState && matchState.current_score) ? matchState.current_score.away : 0);
       $('sim-live-score').textContent = `${simHomeScore} - ${simAwayScore}`;
     } else {
-      addSimComment(`🔄 Strategy changed at ${minute}' — simulation resuming…`);
+      $('sim-commentary').innerHTML = '<p class="sim-comment active">🧠 AI is recalculating tactical shifts and projecting new scenarios...</p>';
     }
+
+    // Synchronize speed selector buttons active states
+    document.querySelectorAll('.sim-speed-btn').forEach(btn => {
+      const speed = parseInt(btn.getAttribute('data-speed'), 10);
+      if (speed === simSpeedFactor) {
+        btn.classList.add('active');
+      } else {
+        btn.classList.remove('active');
+      }
+    });
 
     // Get current formation + lineup
     const formation = isResume ? $('sim-formation-select').value : $('formation-select').value;
@@ -682,114 +737,149 @@ const App = (() => {
     const teamName = selectedMatch[`${selectedTeamSide}_team`];
     const colors = TEAM_COLORS[teamName] || { primary: '#42a5f5', alt: '#ff9800' };
 
-    // Start AI commentary stream immediately (runs in background, buffering lines)
+    // Start animated pitch instantly
+    PitchRenderer.startSimAnimation(
+      'sim-pitch-container',
+      formation,
+      lineup,
+      colors.primary,
+      colors.alt,
+    );
+  }
+
+  function runSimPlayback(minute, targetScore, isResume = false) {
+    if (isPaused) return;
+
+    // Clear "AI is analysing..."
+    $('sim-commentary').innerHTML = '';
+
+    if (!isResume) {
+      addSimComment('⚡ Kick-off! The simulation begins…');
+    } else {
+      addSimComment(`🔄 Strategy changed at ${minute}' — simulation resuming…`);
+    }
+    PitchRenderer.triggerSimEvent('kickoff');
+
+    // Start AI commentary stream in the background with the target score
     const changes = gatherChanges();
-    startCommentaryStream(minute, changes);
+    startCommentaryStream(minute, changes, targetScore);
 
     // Track which commentary lines we've shown
-    let shownCount = 0;
-    let usingFallback = false;
-    let fallbackIndex = 0;
+    shownCount = 0;
+    usingFallback = false;
+    fallbackIndex = 0;
     while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].min < minute) {
       fallbackIndex++;
     }
 
-    // ── Phase 1: Warmup — show early AI commentary for 10s before pitch starts ──
-    let warmupShown = 0;
-
-    function tickWarmup() {
-      // Show AI lines as they arrive during warmup (no minute gating)
-      if (!usingFallback && warmupShown < commentaryLines.length) {
-        const line = commentaryLines[warmupShown];
-        addSimComment(line.text, line.event);
-        warmupShown++;
-        shownCount = warmupShown;
+    // Assign second offsets to fallback comments starting from this minute
+    let lastFallbackSec = minute * 60;
+    FALLBACK_COMMENTS.forEach((comment) => {
+      const minStartSec = comment.min * 60;
+      let targetSec = minStartSec + Math.floor(Math.random() * 45) + 5;
+      if (targetSec <= lastFallbackSec) {
+        targetSec = lastFallbackSec + 1;
       }
-      preSimCommentTimerId = requestAnimationFrame(tickWarmup);
-    }
-    preSimCommentTimerId = requestAnimationFrame(tickWarmup);
+      comment.gameSecond = Math.min(targetSec, minStartSec + 59);
+      lastFallbackSec = comment.gameSecond;
+    });
 
-    // Fallback timeout: if no AI lines arrive within warmup period, switch to static
-    const fallbackTimeout = setTimeout(() => {
+    // Initialize delta-time variables
+    simStartTime = performance.now();
+    simStartMinute = minute;
+    currentSimSeconds = minute * 60;
+    lastTickTime = performance.now();
+
+    // Fallback timeout: if no AI lines arrive within 5s, switch to static
+    if (warmupTimerId) clearTimeout(warmupTimerId);
+    warmupTimerId = setTimeout(() => {
       if (shownCount === 0 && commentaryLines.length === 0) {
         usingFallback = true;
       }
-    }, SIM_WARMUP_MS);
+    }, 5000);
 
-    // ── Phase 2: After warmup, start pitch animation + progress bar ──
-    warmupTimerId = setTimeout(() => {
-      // Stop warmup commentary ticker
-      if (preSimCommentTimerId) {
-        cancelAnimationFrame(preSimCommentTimerId);
-        preSimCommentTimerId = null;
+    if (simAnimFrameId) cancelAnimationFrame(simAnimFrameId);
+    simAnimFrameId = requestAnimationFrame(tickSim);
+  }
+
+  function tickSim() {
+    if (isPaused) return;
+
+    const now = performance.now();
+    const dt = (now - lastTickTime) / 1000; // in actual seconds
+    lastTickTime = now;
+
+    // Accumulate game seconds
+    currentSimSeconds += dt * simSpeedFactor;
+
+    // Clamp at full time (93')
+    if (currentSimSeconds >= 93 * 60) {
+      currentSimSeconds = 93 * 60;
+    }
+
+    const currentMin = Math.floor(currentSimSeconds / 60);
+    const currentSec = Math.floor(currentSimSeconds % 60);
+
+    // Update minutes and seconds clock in scoreboard display
+    const minStr = currentMin.toString().padStart(2, '0');
+    const secStr = currentSec.toString().padStart(2, '0');
+    $('sim-minute-display').textContent = `${minStr}:${secStr}`;
+
+    // Update progress bar
+    const overallProgress = (currentMin / 93) * 100;
+    $('sim-progress-fill').style.width = `${overallProgress}%`;
+
+    // Check if we hit the auto-pause boundary (every 15 simulated minutes)
+    const autoPauseCheckbox = $('auto-pause-checkbox');
+    const autoPauseEnabled = autoPauseCheckbox ? autoPauseCheckbox.checked : true;
+    if (autoPauseEnabled && currentMin >= nextAutoPauseMinute && nextAutoPauseMinute < 90) {
+      pauseSimulation(nextAutoPauseMinute);
+      return;
+    }
+
+    if (usingFallback) {
+      while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].gameSecond <= currentSimSeconds) {
+        const comment = FALLBACK_COMMENTS[fallbackIndex];
+        addSimComment(comment.text, comment.event);
+        if (comment.event) PitchRenderer.triggerSimEvent(comment.event);
+        fallbackIndex++;
+      }
+    } else {
+      // Show remaining AI commentary lines gated by simulated second
+      while (shownCount < commentaryLines.length) {
+        const line = commentaryLines[shownCount];
+        if (line.gameSecond > currentSimSeconds) break;
+        addSimComment(line.text, line.event);
+        if (line.event) PitchRenderer.triggerSimEvent(line.event);
+        shownCount++;
       }
 
-      // Now start the animated pitch
-      PitchRenderer.startSimAnimation(
-        'sim-pitch-container',
-        formation,
-        lineup,
-        colors.primary,
-        colors.alt,
-      );
-
-      addSimComment('⚡ Kick-off! The simulation begins…');
-      PitchRenderer.triggerSimEvent('kickoff');
-
-      simStartTime = performance.now();
-      simStartMinute = minute;
-      // Simulation duration: ~28 seconds for full 90 minutes
-      const minutesRemaining = 93 - minute;
-      simTotalDuration = Math.max(8000, (minutesRemaining / 93) * 28000);
-
-      function tickSim() {
-        if (isPaused) return;
-
-        const elapsed = performance.now() - simStartTime;
-        const progress = Math.min(elapsed / simTotalDuration, 1);
-        const currentMin = Math.floor(minute + (93 - minute) * progress);
-
-        // Update progress bar
-        const overallProgress = (currentMin / 93) * 100;
-        $('sim-progress-fill').style.width = `${overallProgress}%`;
-        $('sim-minute-display').textContent = `${currentMin}'`;
-
-        if (usingFallback) {
-          while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].min <= currentMin) {
-            const comment = FALLBACK_COMMENTS[fallbackIndex];
-            addSimComment(comment.text, comment.event);
-            if (comment.event) PitchRenderer.triggerSimEvent(comment.event);
-            fallbackIndex++;
-          }
-        } else {
-          // Show remaining AI commentary lines gated by simulated minute
-          while (shownCount < commentaryLines.length) {
-            const line = commentaryLines[shownCount];
-            if (line.min > currentMin) break;
-            addSimComment(line.text, line.event);
-            if (line.event) PitchRenderer.triggerSimEvent(line.event);
-            shownCount++;
-          }
-
-          // Fill remaining with fallback if stream ended early
-          if (commentaryStreamDone && shownCount >= commentaryLines.length && currentMin < 90) {
-            while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].min <= currentMin) {
-              fallbackIndex++;
-            }
-            if (fallbackIndex < FALLBACK_COMMENTS.length) {
-              usingFallback = true;
-            }
-          }
+      // Fill remaining with fallback if stream ended early
+      if (commentaryStreamDone && shownCount >= commentaryLines.length && currentMin < 90) {
+        while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].min <= currentMin) {
+          fallbackIndex++;
         }
-
-        if (progress < 1) {
-          simAnimFrameId = requestAnimationFrame(tickSim);
+        if (fallbackIndex < FALLBACK_COMMENTS.length) {
+          usingFallback = true;
         }
       }
+    }
 
+    if (currentSimSeconds < 93 * 60) {
       simAnimFrameId = requestAnimationFrame(tickSim);
+    } else {
+      // Match finished! Open results screen automatically
+      if (simAnimFrameId) cancelAnimationFrame(simAnimFrameId);
+      simAnimFrameId = null;
 
-    }, isResume ? 0 : SIM_WARMUP_MS); // skip warmup on resume
+      stopSimOverlay();
+
+      const sortedSegments = [...simulationSegments].sort((a, b) => a.fromMinute - b.fromMinute);
+      const lastSeg = sortedSegments[sortedSegments.length - 1];
+      if (lastSeg && lastSeg.data.success) {
+        showResults(lastSeg.data, initialSimulationStartMinute);
+      }
+    }
   }
 
   function addSimComment(text, eventType) {
@@ -797,32 +887,74 @@ const App = (() => {
     const prev = container.querySelector('.sim-comment.active');
     if (prev) prev.classList.remove('active');
 
-    const p = document.createElement('p');
-    p.className = 'sim-comment active';
+    const bubble = document.createElement('div');
+    bubble.className = 'sim-comment active';
 
-    // Detect goals and update live score
+    const clockDisplay = $('sim-minute-display');
+    const timestamp = clockDisplay ? clockDisplay.textContent : '00:00';
+    const currentMin = parseInt(timestamp.split(':')[0], 10) || 0;
+
+    // Detect events and record to timeline array
     if (eventType === 'goal_home' || eventType === 'goal_away') {
-      p.classList.add('goal');
+      bubble.classList.add('goal');
       if (eventType === 'goal_home') {
         simHomeScore++;
+        simulatedPlaybackEvents.push({
+          type: 'goal',
+          minute: currentMin,
+          description: text.replace(/^⚽\s*/, ''),
+          player: selectedMatch.home_team
+        });
       } else {
         simAwayScore++;
+        simulatedPlaybackEvents.push({
+          type: 'goal',
+          minute: currentMin,
+          description: text.replace(/^⚽\s*/, ''),
+          player: selectedMatch.away_team
+        });
       }
       // Update the live scoreboard
       $('sim-live-score').textContent = `${simHomeScore} - ${simAwayScore}`;
       // Flash the score
       $('sim-live-score').classList.add('score-flash');
       setTimeout(() => $('sim-live-score').classList.remove('score-flash'), 1500);
-    } else if (text.includes('🟨') || text.includes('card') || text.includes('🟥')) {
-      p.classList.add('card');
+    } else if (eventType === 'tackle') {
+      bubble.classList.add('tackle');
+    } else if (eventType === 'injury') {
+      bubble.classList.add('injury');
+    } else if (text.includes('🟨') || text.includes('yellow') || text.includes('🟥') || text.includes('red')) {
+      bubble.classList.add('card');
+      const isRed = text.includes('🟥') || text.includes('red');
+      simulatedPlaybackEvents.push({
+        type: isRed ? 'red_card' : 'yellow_card',
+        minute: currentMin,
+        description: text.replace(/^[🟨🟥]\s*/, ''),
+        player: isRed ? 'Red Card' : 'Yellow Card'
+      });
+    } else if (eventType === 'subs') {
+      bubble.classList.add('subs');
+      simulatedPlaybackEvents.push({
+        type: 'substitution',
+        minute: currentMin,
+        description: text.replace(/^🔄\s*/, ''),
+        player: 'Substitution'
+      });
     }
 
-    p.textContent = text;
-    container.appendChild(p);
+    const clockDisplay = $('sim-minute-display');
+    const timestamp = clockDisplay ? clockDisplay.textContent : '00:00';
 
-    // Keep only last 4 comments visible
+    bubble.innerHTML = `
+      <span class="sim-comment-time">${timestamp}</span>
+      <span class="sim-comment-text">${text}</span>
+    `;
+
+    container.appendChild(bubble);
+
+    // Keep only last 25 comments visible to form a nice match timeline
     const comments = container.querySelectorAll('.sim-comment');
-    if (comments.length > 4) {
+    if (comments.length > 25) {
       comments[0].remove();
     }
 
@@ -838,10 +970,6 @@ const App = (() => {
       clearTimeout(warmupTimerId);
       warmupTimerId = null;
     }
-    if (preSimCommentTimerId) {
-      cancelAnimationFrame(preSimCommentTimerId);
-      preSimCommentTimerId = null;
-    }
     stopCommentaryStream();
     isPaused = false;
     PitchRenderer.stopSimAnimation();
@@ -849,10 +977,12 @@ const App = (() => {
     overlay.classList.add('hidden');
     overlay.classList.remove('paused');
     $('sim-strategy-editor').classList.add('hidden');
+    $('sim-action-card').classList.remove('hidden');
+    $('sim-commentary-container').classList.remove('hidden');
   }
 
   // ── Pause Simulation ──
-  function pauseSimulation() {
+  function pauseSimulation(minuteOverride = null) {
     if (isPaused) return;
     isPaused = true;
 
@@ -862,22 +992,25 @@ const App = (() => {
       simAnimFrameId = null;
     }
 
-    // Calculate the current simulated minute
-    const elapsed = performance.now() - simStartTime;
-    const progress = Math.min(elapsed / simTotalDuration, 1);
-    pausedMinute = Math.floor(simStartMinute + (90 - simStartMinute) * progress);
+    if (minuteOverride !== null) {
+      pausedMinute = minuteOverride;
+    } else {
+      // Calculate the current simulated minute directly from currentSimSeconds
+      pausedMinute = Math.floor(currentSimSeconds / 60);
 
-    // Clamp to valid range
-    pausedMinute = Math.max(simStartMinute + 1, Math.min(pausedMinute, 89));
+      // Clamp to valid range
+      pausedMinute = Math.max(simStartMinute + 1, Math.min(pausedMinute, 89));
+    }
 
     // Apply paused visual state
     $('sim-overlay').classList.add('paused');
     $('sim-pause-btn').style.display = 'none';
 
-    // Show strategy editor with paused minute
+    // Show strategy editor, hide live panels
     $('sim-paused-minute').textContent = pausedMinute;
-    const editor = $('sim-strategy-editor');
-    editor.classList.remove('hidden');
+    $('sim-strategy-editor').classList.remove('hidden');
+    $('sim-action-card').classList.add('hidden');
+    $('sim-commentary-container').classList.add('hidden');
 
     // Pre-fill editor with current strategy settings
     $('sim-formation-select').value = $('formation-select').value;
@@ -937,6 +1070,7 @@ const App = (() => {
   }
 
   // ── Resume Simulation ──
+  // ── Resume Simulation ──
   async function resumeSimulation() {
     const team = selectedMatch[`${selectedTeamSide}_team`];
 
@@ -965,7 +1099,7 @@ const App = (() => {
     // Also update the main board controls to reflect changes
     $('formation-select').value = newFormation;
 
-    // Restart the overlay animation from the paused minute
+    // Show the simulation overlay in loading mode
     startSimOverlay(pausedMinute, true);
 
     // Fire a new simulation API call from the paused minute
@@ -995,19 +1129,13 @@ const App = (() => {
           fromMinute: pausedMinute,
           data: data,
         });
-      }
 
-      // Wait for animation to finish (at least 3 seconds for visual effect)
-      const elapsed = performance.now() - simStartTime;
-      const remaining = Math.max(0, 3000 - elapsed);
-      await new Promise(r => setTimeout(r, remaining));
-
-      // Only show results if we're not paused again
-      if (!isPaused) {
-        stopSimOverlay();
-        if (data.success) {
-          showResults(data, pausedMinute);
-        } else {
+        // Trigger the actual playback with the simulated score
+        const sim = data.simulation?.simulation || data.simulation || {};
+        runSimPlayback(pausedMinute, sim.simulated_final_score, true);
+      } else {
+        if (!isPaused) {
+          stopSimOverlay();
           alert('Simulation failed: ' + (data.detail || 'Unknown error'));
         }
       }
@@ -1031,10 +1159,12 @@ const App = (() => {
       return;
     }
 
+    initialSimulationStartMinute = minute;
     // Reset segments for a fresh simulation
     simulationSegments = [];
+    simulatedPlaybackEvents = [];
 
-    // Show animated simulation overlay
+    // Show simulation overlay in loading mode
     startSimOverlay(minute);
 
     try {
@@ -1063,22 +1193,13 @@ const App = (() => {
           fromMinute: minute,
           data: data,
         });
-      }
 
-      // Keep the animation running for at least 5 seconds for visual effect
-      const minDisplayTime = 5000;
-      const elapsed = performance.now() - simStartTime;
-      const remaining = Math.max(0, minDisplayTime - elapsed);
-
-      await new Promise(r => setTimeout(r, remaining));
-
-      // Only show results if we haven't been paused in the meantime
-      if (!isPaused) {
-        stopSimOverlay();
-
-        if (data.success) {
-          showResults(data, minute);
-        } else {
+        // Trigger the actual playback with the simulated score
+        const sim = data.simulation?.simulation || data.simulation || {};
+        runSimPlayback(minute, sim.simulated_final_score, false);
+      } else {
+        if (!isPaused) {
+          stopSimOverlay();
           alert('Simulation failed: ' + (data.detail || 'Unknown error'));
         }
       }
@@ -1097,12 +1218,19 @@ const App = (() => {
     $('results-section').classList.remove('hidden');
     $('results-section').scrollIntoView({ behavior: 'smooth' });
 
-    const sim = data.simulation?.simulation || data.simulation || {};
+    // Gather and sort all segments
+    const sortedSegments = [...simulationSegments].sort((a, b) => a.fromMinute - b.fromMinute);
+    const lastSeg = sortedSegments[sortedSegments.length - 1];
+    const sim = lastSeg ? (lastSeg.data.simulation?.simulation || lastSeg.data.simulation || {}) : (data.simulation?.simulation || data.simulation || {});
+
     const realFinal = {
       home: selectedMatch.home_score,
       away: selectedMatch.away_score,
     };
-    const simFinal = sim.simulated_final_score || realFinal;
+    const simFinal = {
+      home: simHomeScore,
+      away: simAwayScore
+    };
 
     // Score comparison
     $('reality-score').innerHTML = `
@@ -1131,20 +1259,57 @@ const App = (() => {
     const realEvents = (selectedMatch.events || []).filter(
       (e) => e.minute > minute && ['goal', 'yellow_card', 'red_card', 'substitution'].includes(e.type)
     );
-    const simEvents = (sim.simulated_events || []).filter(
+
+    // Use actual streamed events from play-by-play commentary
+    const simEvents = simulatedPlaybackEvents.filter(
       (e) => ['goal', 'yellow_card', 'red_card', 'substitution', 'chance'].includes(e.type)
     );
 
     TimelineRenderer.init('timeline-wrapper');
     TimelineRenderer.renderTimeline(realEvents, simEvents, minute);
 
-    // Narrative
-    const narrative = data.narrative || sim.impact_analysis || 'No analysis available.';
-    const narrativeEl = $('ai-narrative');
+    // Merged Narrative Analysis
+    let narrativeHTML = '';
+    if (sortedSegments.length > 1) {
+      narrativeHTML += `
+        <div class="multi-stage-analysis" style="display: flex; flex-direction: column; gap: var(--space-md); width: 100%;">
+          <div style="font-weight: 800; font-size: 1.1rem; color: var(--accent-gold); border-bottom: 1px solid var(--glass-border); padding-bottom: 8px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px;">
+            <span>📋</span> MULTI-STAGE MANAGER PERFORMANCE REVIEW
+          </div>
+      `;
+      sortedSegments.forEach((seg, idx) => {
+        const segSim = seg.data.simulation?.simulation || seg.data.simulation || {};
+        const segNarrative = seg.data.narrative || segSim.impact_analysis || '';
+        let segText = segNarrative.replace(/```json[\s\S]*?```/g, '').trim();
 
-    // Strip JSON blocks for display
-    let displayText = narrative.replace(/```json[\s\S]*?```/g, '').trim();
-    narrativeEl.innerHTML = formatMarkdown(displayText);
+        const start = seg.fromMinute;
+        const end = (idx < sortedSegments.length - 1) ? sortedSegments[idx + 1].fromMinute : 90;
+
+        narrativeHTML += `
+          <div class="narrative-segment-card" style="background: rgba(255,255,255,0.02); border-radius: var(--radius-sm); border: 1px solid var(--glass-border); padding: var(--space-md);">
+            <div style="font-weight: 800; font-size: 0.9rem; color: var(--accent-green); margin-bottom: var(--space-xs); display: flex; justify-content: space-between; align-items: center;">
+              <span>🏟️ Interval ${idx + 1}: Minutes ${start}' to ${end}'</span>
+              <span style="color: var(--accent-gold); font-size: 0.8rem;">Rating: ${segSim.tactical_rating ?? 'N/A'}/10</span>
+            </div>
+            <div style="font-size: 0.82rem; line-height: 1.6; color: var(--text-secondary); margin-bottom: 8px;">
+              ${formatMarkdown(segText)}
+            </div>
+            ${segSim.tactical_rating_explanation ? `
+              <div style="font-size: 0.75rem; border-top: 1px dashed rgba(255,255,255,0.05); padding-top: 6px; color: var(--accent-gold); font-style: italic;">
+                <strong>Board Feedback:</strong> ${segSim.tactical_rating_explanation}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      });
+      narrativeHTML += `</div>`;
+    } else {
+      const narrative = data.narrative || sim.impact_analysis || 'No analysis available.';
+      let displayText = narrative.replace(/```json[\s\S]*?```/g, '').trim();
+      narrativeHTML = formatMarkdown(displayText);
+    }
+
+    $('ai-narrative').innerHTML = narrativeHTML;
   }
 
   // ── Bind events ──
@@ -1218,8 +1383,18 @@ const App = (() => {
     $('simulate-btn').addEventListener('click', simulate);
 
     // Pause / Resume simulation buttons
-    $('sim-pause-btn').addEventListener('click', pauseSimulation);
-    $('sim-resume-btn').addEventListener('click', resumeSimulation);
+    $('sim-pause-btn').addEventListener('click', () => pauseSimulation());
+    $('sim-resume-btn').addEventListener('click', () => resumeSimulation());
+
+    // Speed Controls click listeners
+    document.querySelectorAll('.sim-speed-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const speed = parseInt(e.currentTarget.getAttribute('data-speed'), 10);
+        simSpeedFactor = speed;
+        document.querySelectorAll('.sim-speed-btn').forEach(b => b.classList.remove('active'));
+        e.currentTarget.classList.add('active');
+      });
+    });
 
     $('try-again-btn').addEventListener('click', () => {
       $('results-section').classList.add('hidden');

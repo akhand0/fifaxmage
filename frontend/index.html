@@ -16,13 +16,38 @@
 
   <!-- ═══════════════ HEADER ═══════════════ -->
   <header class="app-header">
+    <div class="hero-glow-backdrop"></div>
     <div class="header-inner">
       <div class="logo">
-        <span class="logo-icon">⚽</span>
+        <span class="logo-icon">🏆</span>
         <h1 class="logo-text">FIFA<span class="logo-accent">x</span>Mage</h1>
       </div>
       <p class="tagline">What If <em>You</em> Were The Manager?</p>
-      <div class="header-badge">2026 World Cup Tactical Simulator</div>
+      
+      <!-- Premium Hero Statistics Grid -->
+      <div class="hero-stats-grid">
+        <div class="hero-stat-card">
+          <div class="hero-stat-icon">🏆</div>
+          <div class="hero-stat-info">
+            <div class="hero-stat-value">2026</div>
+            <div class="hero-stat-label">World Cup Ready</div>
+          </div>
+        </div>
+        <div class="hero-stat-card">
+          <div class="hero-stat-icon">🧠</div>
+          <div class="hero-stat-info">
+            <div class="hero-stat-value">AI</div>
+            <div class="hero-stat-label">Tactical Simulator</div>
+          </div>
+        </div>
+        <div class="hero-stat-card">
+          <div class="hero-stat-icon">📡</div>
+          <div class="hero-stat-info">
+            <div class="hero-stat-value">LIVE</div>
+            <div class="hero-stat-label">ES Feed Active</div>
+          </div>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -91,98 +116,125 @@
         <div class="formation-badge" id="current-formation-badge">4-3-3</div>
       </div>
 
-      <!-- RIGHT: Controls -->
+      <!-- RIGHT: Consolidated Tactical Hub -->
       <div class="controls-container">
-
-        <!-- Minute Slider -->
-        <div class="control-group glass-card">
-          <h3><span class="control-icon">⏱️</span> Match Minute</h3>
-          <div class="minute-slider-wrap">
-            <input type="range" id="minute-slider" min="0" max="95" value="0" class="minute-slider" />
+        
+        <!-- ROW 1: Simulation Setup Panel -->
+        <div class="control-group glass-card setup-panel">
+          <div class="compact-header">
+            <h3><span class="control-icon">⏱️</span> Simulation Setup</h3>
             <div class="minute-display">
               <span id="minute-value" class="minute-val">0'</span>
             </div>
           </div>
+          
+          <div class="minute-slider-wrap">
+            <input type="range" id="minute-slider" min="0" max="95" value="0" class="minute-slider" />
+          </div>
+          
           <div class="match-state" id="match-state">
             <!-- Score, recent events -->
           </div>
         </div>
 
-        <!-- Formation -->
-        <div class="control-group glass-card">
-          <h3><span class="control-icon">📐</span> Formation</h3>
-          <div class="formation-selector">
-            <select id="formation-select" class="styled-select">
-              <option value="4-3-3">4-3-3</option>
-              <option value="4-4-2">4-4-2</option>
-              <option value="3-5-2">3-5-2</option>
-              <option value="4-2-3-1">4-2-3-1</option>
-              <option value="5-3-2">5-3-2</option>
-              <option value="3-4-3">3-4-3</option>
-              <option value="5-4-1">5-4-1</option>
-            </select>
-          </div>
-        </div>
-
-        <!-- Substitutions -->
-        <div class="control-group glass-card">
-          <h3><span class="control-icon">🔄</span> Substitutions</h3>
-          <div id="substitutions-container">
-            <div class="sub-row" id="sub-row-template">
-              <div class="sub-field">
-                <label>OUT</label>
-                <select id="sub-out-1" class="styled-select sub-select"><option value="">— Select —</option></select>
+        <!-- ROW 2: Tactical Settings Panel (Unified Dashboard) -->
+        <div class="control-group glass-card dashboard-panel">
+          <div class="dashboard-grid">
+            
+            <!-- Column 1: Core System -->
+            <div class="dashboard-col">
+              <h4 class="sub-group-title"><span class="control-icon">📐</span> Core System</h4>
+              <div class="form-item">
+                <label class="compact-label">Formation</label>
+                <select id="formation-select" class="styled-select">
+                  <option value="4-3-3">4-3-3</option>
+                  <option value="4-4-2">4-4-2</option>
+                  <option value="3-5-2">3-5-2</option>
+                  <option value="4-2-3-1">4-2-3-1</option>
+                  <option value="5-3-2">5-3-2</option>
+                  <option value="3-4-3">3-4-3</option>
+                  <option value="5-4-1">5-4-1</option>
+                </select>
               </div>
-              <span class="sub-arrow">→</span>
-              <div class="sub-field">
-                <label>IN</label>
-                <select id="sub-in-1" class="styled-select sub-select"><option value="">— Select —</option></select>
+              
+              <div class="form-item" style="margin-top: var(--space-md);">
+                <label class="compact-label">Playing Style</label>
+                <div class="style-slider-wrap" style="margin-top: 4px;">
+                  <input type="range" id="style-slider" min="0" max="100" value="50" class="style-slider" />
+                </div>
+                <div class="style-value" id="style-value-label">Balanced</div>
               </div>
             </div>
+            
+            <!-- Column 2: Squad Management -->
+            <div class="dashboard-col border-left">
+              <h4 class="sub-group-title"><span class="control-icon">🔄</span> Substitutions</h4>
+              <div id="substitutions-container" class="compact-subs">
+                <div class="sub-row" id="sub-row-template">
+                  <div class="sub-field">
+                    <label class="compact-label">OUT</label>
+                    <select id="sub-out-1" class="styled-select sub-select"><option value="">— Select —</option></select>
+                  </div>
+                  <span class="sub-arrow">→</span>
+                  <div class="sub-field">
+                    <label class="compact-label">IN</label>
+                    <select id="sub-in-1" class="styled-select sub-select"><option value="">— Select —</option></select>
+                  </div>
+                </div>
+              </div>
+              <button id="add-sub-btn" class="btn-add-sub">+ Add Sub</button>
+            </div>
+            
+            <!-- Column 3: Tactical Focus -->
+            <div class="dashboard-col border-left">
+              <h4 class="sub-group-title"><span class="control-icon">📋</span> Tactical Focus</h4>
+              <div class="tactics-grid">
+                <label class="tactic-check">
+                  <input type="checkbox" value="high_press" />
+                  <span class="tactic-label">High Press</span>
+                </label>
+                <label class="tactic-check">
+                  <input type="checkbox" value="counter_attack" />
+                  <span class="tactic-label">Counter Attack</span>
+                </label>
+                <label class="tactic-check">
+                  <input type="checkbox" value="possession" />
+                  <span class="tactic-label">Possession</span>
+                </label>
+                <label class="tactic-check">
+                  <input type="checkbox" value="long_ball" />
+                  <span class="tactic-label">Long Ball</span>
+                </label>
+                <label class="tactic-check">
+                  <input type="checkbox" value="wing_play" />
+                  <span class="tactic-label">Wing Play</span>
+                </label>
+              </div>
+            </div>
+            
           </div>
-          <button id="add-sub-btn" class="btn-add-sub">+ Add Substitution</button>
         </div>
 
-        <!-- Playing Style -->
-        <div class="control-group glass-card">
-          <h3><span class="control-icon">🎯</span> Playing Style</h3>
-          <div class="style-slider-wrap">
-            <span class="style-label">Ultra Defensive</span>
-            <input type="range" id="style-slider" min="0" max="100" value="50" class="style-slider" />
-            <span class="style-label">Ultra Attacking</span>
-          </div>
-          <div class="style-value" id="style-value-label">Balanced</div>
-        </div>
-
-        <!-- Tactical Instructions -->
-        <div class="control-group glass-card">
-          <h3><span class="control-icon">📋</span> Tactical Instructions</h3>
-          <div class="tactics-grid">
-            <label class="tactic-check">
-              <input type="checkbox" value="high_press" /> <span class="checkmark"></span> High Press
-            </label>
-            <label class="tactic-check">
-              <input type="checkbox" value="counter_attack" /> <span class="checkmark"></span> Counter Attack
-            </label>
-            <label class="tactic-check">
-              <input type="checkbox" value="possession" /> <span class="checkmark"></span> Possession
-            </label>
-            <label class="tactic-check">
-              <input type="checkbox" value="long_ball" /> <span class="checkmark"></span> Long Ball
-            </label>
-            <label class="tactic-check">
-              <input type="checkbox" value="wing_play" /> <span class="checkmark"></span> Wing Play
-            </label>
+        <!-- ROW 3: Simulation Action Panel -->
+        <div class="control-group glass-card action-panel" style="margin-bottom: var(--space-md);">
+          <div class="action-flex">
+            <div class="auto-pause-wrap">
+              <label class="tactic-check auto-pause-toggle">
+                <input type="checkbox" id="auto-pause-checkbox" checked style="display: none;" />
+                <span class="checkmark"></span>
+                <span class="auto-pause-text">Auto-Pause every 15'</span>
+              </label>
+            </div>
+            <button id="simulate-btn" class="simulate-btn compact-sim-btn">
+              <span class="sim-btn-inner">
+                <span class="sim-icon">⚡</span> SIMULATE MATCH
+              </span>
+              <div class="sim-btn-glow"></div>
+            </button>
           </div>
         </div>
 
-        <!-- SIMULATE BUTTON -->
-        <button id="simulate-btn" class="simulate-btn">
-          <span class="sim-btn-inner">
-            <span class="sim-icon">⚡</span> SIMULATE
-          </span>
-          <div class="sim-btn-glow"></div>
-        </button>
+      </div>
 
       </div>
     </div>
@@ -191,113 +243,149 @@
   <!-- ═══════════════ LOADING OVERLAY ═══════════════ -->
   <div id="sim-overlay" class="sim-overlay hidden">
     <div class="sim-overlay-inner">
-      <!-- Live Pitch Animation -->
-      <div class="sim-pitch-wrap">
-        <div id="sim-pitch-container" class="sim-pitch-container"></div>
-      </div>
-      <!-- Scoreboard -->
-      <div class="sim-scoreboard">
-        <span class="sim-team sim-team-home" id="sim-home-name">HOME</span>
-        <span class="sim-score" id="sim-live-score">0 - 0</span>
-        <span class="sim-team sim-team-away" id="sim-away-name">AWAY</span>
-      </div>
-      <!-- Match Clock + Progress -->
-      <div class="sim-clock-bar">
-        <span class="sim-minute" id="sim-minute-display">0'</span>
-        <div class="sim-progress-track">
-          <div class="sim-progress-fill" id="sim-progress-fill"></div>
+      
+      <!-- Left side: Game View -->
+      <div class="sim-game-view">
+        <!-- Live Pitch Animation -->
+        <div class="sim-pitch-wrap">
+          <div id="sim-pitch-container" class="sim-pitch-container"></div>
         </div>
-        <span class="sim-minute">90'</span>
-        <!-- Pause Button -->
-        <button id="sim-pause-btn" class="sim-pause-btn" title="Pause simulation">
-          <span class="pause-icon">⏸</span>
-        </button>
-      </div>
-      <!-- Live Commentary -->
-      <div class="sim-commentary" id="sim-commentary">
-        <p class="sim-comment active">⚡ Simulation starting…</p>
-      </div>
-
-      <!-- ═══ PAUSE STRATEGY EDITOR (hidden by default) ═══ -->
-      <div id="sim-strategy-editor" class="sim-strategy-editor hidden">
-        <div class="sim-paused-badge">
-          <span class="paused-pulse"></span>
-          <span>PAUSED AT <strong id="sim-paused-minute">0</strong>'</span>
+        <!-- Scoreboard -->
+        <div class="sim-scoreboard">
+          <span class="sim-team sim-team-home" id="sim-home-name">HOME</span>
+          <span class="sim-score" id="sim-live-score">0 - 0</span>
+          <span class="sim-team sim-team-away" id="sim-away-name">AWAY</span>
         </div>
-
-        <div class="sim-editor-grid">
-          <!-- Formation -->
-          <div class="sim-editor-group">
-            <label><span class="control-icon">📐</span> Formation</label>
-            <select id="sim-formation-select" class="styled-select">
-              <option value="4-3-3">4-3-3</option>
-              <option value="4-4-2">4-4-2</option>
-              <option value="3-5-2">3-5-2</option>
-              <option value="4-2-3-1">4-2-3-1</option>
-              <option value="5-3-2">5-3-2</option>
-              <option value="3-4-3">3-4-3</option>
-              <option value="5-4-1">5-4-1</option>
-            </select>
+        <!-- Match Clock + Progress -->
+        <div class="sim-clock-bar">
+          <span class="sim-minute" id="sim-minute-display" style="min-width: 48px;">00:00</span>
+          <div class="sim-progress-track">
+            <div class="sim-progress-fill" id="sim-progress-fill"></div>
           </div>
-
-          <!-- Playing Style -->
-          <div class="sim-editor-group">
-            <label><span class="control-icon">🎯</span> Playing Style</label>
-            <select id="sim-style-select" class="styled-select">
-              <option value="ultra_defensive">Ultra Defensive</option>
-              <option value="defensive">Defensive</option>
-              <option value="balanced" selected>Balanced</option>
-              <option value="attacking">Attacking</option>
-              <option value="ultra_attacking">Ultra Attacking</option>
-            </select>
+          <span class="sim-minute" style="min-width: 48px;">90:00</span>
+          <!-- Speed Controls -->
+          <div class="sim-speed-controls" id="sim-speed-controls">
+            <button class="sim-speed-btn" data-speed="1" title="Real-time (1s/s)">1x</button>
+            <button class="sim-speed-btn" data-speed="10" title="Tactical (10s/s)">10x</button>
+            <button class="sim-speed-btn" data-speed="60" title="Broadcast (1m/s)">60x</button>
+            <button class="sim-speed-btn active" data-speed="150" title="Turbo (2.5m/s)">150x</button>
+            <button class="sim-speed-btn" data-speed="300" title="Blitz (5m/s)">300x</button>
           </div>
+          <!-- Pause Button -->
+          <button id="sim-pause-btn" class="sim-pause-btn" title="Pause simulation">
+            <span class="pause-icon">⏸</span>
+          </button>
+        </div>
+      </div>
 
-          <!-- Tactical Instructions -->
-          <div class="sim-editor-group sim-editor-wide">
-            <label><span class="control-icon">📋</span> Tactical Instructions</label>
-            <div class="sim-tactics-grid">
-              <label class="sim-tactic-check">
-                <input type="checkbox" value="high_press" /> <span class="checkmark"></span> High Press
-              </label>
-              <label class="sim-tactic-check">
-                <input type="checkbox" value="counter_attack" /> <span class="checkmark"></span> Counter Attack
-              </label>
-              <label class="sim-tactic-check">
-                <input type="checkbox" value="possession" /> <span class="checkmark"></span> Possession
-              </label>
-              <label class="sim-tactic-check">
-                <input type="checkbox" value="long_ball" /> <span class="checkmark"></span> Long Ball
-              </label>
-              <label class="sim-tactic-check">
-                <input type="checkbox" value="wing_play" /> <span class="checkmark"></span> Wing Play
-              </label>
-            </div>
+      <!-- Right side: Match Center Sidebar -->
+      <div class="sim-sidebar">
+        <!-- Live Action Card (Possession / Activity) -->
+        <div class="sim-action-card glass-card" id="sim-action-card">
+          <div class="action-card-header">
+            <span class="action-card-title">📡 LIVE TRACKER</span>
+            <span class="action-pulse"></span>
           </div>
-
-          <!-- Substitution -->
-          <div class="sim-editor-group sim-editor-wide">
-            <label><span class="control-icon">🔄</span> Substitution</label>
-            <div class="sim-sub-row">
-              <div class="sub-field">
-                <label>OUT</label>
-                <select id="sim-sub-out" class="styled-select sub-select"><option value="">-- Select --</option></select>
-              </div>
-              <span class="sub-arrow">→</span>
-              <div class="sub-field">
-                <label>IN</label>
-                <select id="sim-sub-in" class="styled-select sub-select"><option value="">-- Select --</option></select>
-              </div>
+          <div id="sim-active-player-card" class="active-player-card">
+            <div class="active-player-avatar" id="sim-active-avatar">🏃</div>
+            <div class="active-player-details">
+              <div class="active-player-name" id="sim-active-player-name">Midfield Battle</div>
+              <div class="active-player-action" id="sim-active-player-action">Contesting possession in the center circle...</div>
             </div>
           </div>
         </div>
 
-        <!-- Resume Button -->
-        <button id="sim-resume-btn" class="simulate-btn sim-resume-btn">
-          <span class="sim-btn-inner">
-            <span class="sim-icon">▶</span> RESUME SIMULATION
-          </span>
-          <div class="sim-btn-glow"></div>
-        </button>
+        <!-- Better Commentary Feed -->
+        <div class="sim-commentary-container glass-card" id="sim-commentary-container">
+          <div class="commentary-header">
+            <span>🎙️ MATCH COMMENTARY</span>
+          </div>
+          <div class="sim-commentary" id="sim-commentary">
+            <p class="sim-comment active">⚡ Simulation starting…</p>
+          </div>
+        </div>
+
+        <!-- ═══ PAUSE STRATEGY EDITOR (hidden by default) ═══ -->
+        <div id="sim-strategy-editor" class="sim-strategy-editor hidden">
+          <div class="sim-paused-badge">
+            <span class="paused-pulse"></span>
+            <span>PAUSED AT <strong id="sim-paused-minute">0</strong>'</span>
+          </div>
+
+          <div class="sim-editor-grid">
+            <!-- Formation -->
+            <div class="sim-editor-group">
+              <label><span class="control-icon">📐</span> Formation</label>
+              <select id="sim-formation-select" class="styled-select">
+                <option value="4-3-3">4-3-3</option>
+                <option value="4-4-2">4-4-2</option>
+                <option value="3-5-2">3-5-2</option>
+                <option value="4-2-3-1">4-2-3-1</option>
+                <option value="5-3-2">5-3-2</option>
+                <option value="3-4-3">3-4-3</option>
+                <option value="5-4-1">5-4-1</option>
+              </select>
+            </div>
+
+            <!-- Playing Style -->
+            <div class="sim-editor-group">
+              <label><span class="control-icon">🎯</span> Playing Style</label>
+              <select id="sim-style-select" class="styled-select">
+                <option value="ultra_defensive">Ultra Defensive</option>
+                <option value="defensive">Defensive</option>
+                <option value="balanced" selected>Balanced</option>
+                <option value="attacking">Attacking</option>
+                <option value="ultra_attacking">Ultra Attacking</option>
+              </select>
+            </div>
+
+            <!-- Tactical Instructions -->
+            <div class="sim-editor-group sim-editor-wide">
+              <label><span class="control-icon">📋</span> Tactical Instructions</label>
+              <div class="sim-tactics-grid">
+                <label class="sim-tactic-check">
+                  <input type="checkbox" value="high_press" /> <span class="checkmark"></span> High Press
+                </label>
+                <label class="sim-tactic-check">
+                  <input type="checkbox" value="counter_attack" /> <span class="checkmark"></span> Counter Attack
+                </label>
+                <label class="sim-tactic-check">
+                  <input type="checkbox" value="possession" /> <span class="checkmark"></span> Possession
+                </label>
+                <label class="sim-tactic-check">
+                  <input type="checkbox" value="long_ball" /> <span class="checkmark"></span> Long Ball
+                </label>
+                <label class="sim-tactic-check">
+                  <input type="checkbox" value="wing_play" /> <span class="checkmark"></span> Wing Play
+                </label>
+              </div>
+            </div>
+
+            <!-- Substitution -->
+            <div class="sim-editor-group sim-editor-wide">
+              <label><span class="control-icon">🔄</span> Substitution</label>
+              <div class="sim-sub-row">
+                <div class="sub-field">
+                  <label>OUT</label>
+                  <select id="sim-sub-out" class="styled-select sub-select"><option value="">-- Select --</option></select>
+                </div>
+                <span class="sub-arrow">→</span>
+                <div class="sub-field">
+                  <label>IN</label>
+                  <select id="sim-sub-in" class="styled-select sub-select"><option value="">-- Select --</option></select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Resume Button -->
+          <button id="sim-resume-btn" class="simulate-btn sim-resume-btn">
+            <span class="sim-btn-inner">
+              <span class="sim-icon">▶</span> RESUME SIMULATION
+            </span>
+            <div class="sim-btn-glow"></div>
+          </button>
+        </div>
       </div>
     </div>
   </div>
