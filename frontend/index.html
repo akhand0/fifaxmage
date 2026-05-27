@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=16" />
 </head>
 <body>
 
@@ -47,6 +47,14 @@
             <div class="hero-stat-label">ES Feed Active</div>
           </div>
         </div>
+        <!-- Voice Mode Premium Card -->
+        <button id="voice-mic-btn" class="hero-stat-card voice-mic-card" title="Voice Control — Click to speak tactical commands">
+          <div class="hero-stat-icon mic-icon">🎙️</div>
+          <div class="hero-stat-info">
+            <div class="hero-stat-value voice-btn-text" id="voice-status-text">VOICE</div>
+            <div class="hero-stat-label" id="voice-sub-label">Click to Talk</div>
+          </div>
+        </button>
       </div>
     </div>
   </header>
@@ -218,13 +226,7 @@
         <!-- ROW 3: Simulation Action Panel -->
         <div class="control-group glass-card action-panel" style="margin-bottom: var(--space-md);">
           <div class="action-flex">
-            <div class="auto-pause-wrap">
-              <label class="tactic-check auto-pause-toggle">
-                <input type="checkbox" id="auto-pause-checkbox" checked style="display: none;" />
-                <span class="checkmark"></span>
-                <span class="auto-pause-text">Auto-Pause every 15'</span>
-              </label>
-            </div>
+
             <button id="simulate-btn" class="simulate-btn compact-sim-btn">
               <span class="sim-btn-inner">
                 <span class="sim-icon">⚡</span> SIMULATE MATCH
@@ -274,6 +276,10 @@
           <!-- Pause Button -->
           <button id="sim-pause-btn" class="sim-pause-btn" title="Pause simulation">
             <span class="pause-icon">⏸</span>
+          </button>
+          <!-- Voice Mic (Sim Control) -->
+          <button id="sim-voice-mic-btn" class="sim-voice-btn" title="Voice Tactics — Click to speak">
+            🎙️
           </button>
         </div>
       </div>
@@ -443,8 +449,81 @@
     <p>FIFAxMage — 2026 World Cup Tactical Simulator &nbsp;|&nbsp; Powered by AI</p>
   </footer>
 
-  <script src="pitch.js?v=7"></script>
-  <script src="timeline.js?v=7"></script>
-  <script src="app.js?v=7"></script>
+  <!-- ═══════════════ PLAYER FORM DETAILS CARD ═══════════════ -->
+  <div id="player-form-card" class="player-form-overlay hidden">
+    <div class="player-card-container glass-card">
+      <button id="player-card-close" class="player-card-close" title="Close stats card">&times;</button>
+      
+      <div class="pcard-header">
+        <div class="pcard-avatar-wrap">
+          <div class="pcard-avatar-initial" id="pcard-avatar">C</div>
+          <div class="pcard-pos-dot" id="pcard-pos-dot"></div>
+        </div>
+        <div class="pcard-title-block">
+          <h3 id="pcard-name">Christian Pulisic</h3>
+          <div id="pcard-meta" class="pcard-meta">
+            <span id="pcard-pos" class="pos-badge">RW</span> &bull; 
+            <span id="pcard-club">AC Milan</span> &bull; 
+            <span id="pcard-age">27 years</span>
+          </div>
+        </div>
+      </div>
+      
+      <div class="pcard-ratings-strip">
+        <div class="pcard-rating-box">
+          <div class="pcard-rating-val" id="pcard-ovr">84</div>
+          <div class="pcard-rating-lbl">OVR rating</div>
+        </div>
+        <div class="pcard-rating-divider"></div>
+        <div class="pcard-rating-box">
+          <div class="pcard-rating-val" id="pcard-form">8.2</div>
+          <div class="pcard-rating-lbl">recent form</div>
+        </div>
+        <div class="pcard-rating-divider"></div>
+        <div class="pcard-rating-box highlight">
+          <div class="pcard-rating-val" id="pcard-modifier">+9.6%</div>
+          <div class="pcard-rating-lbl">form modifier</div>
+        </div>
+      </div>
+      
+      <div class="pcard-status-wrap">
+        <div id="pcard-status" class="pcard-status-badge">🔥 HOT STREAK</div>
+      </div>
+
+      <div class="pcard-section">
+        <h4 class="pcard-section-title">Last 10 Matches Ratings</h4>
+        <div id="pcard-chart" class="pcard-chart-wrapper">
+          <!-- Dynamic SVG chart goes here -->
+        </div>
+      </div>
+
+      <div class="pcard-section border-top">
+        <h4 class="pcard-section-title">Cumulative Performance (Last 10 Matches)</h4>
+        <div class="pcard-stats-grid" id="pcard-stats-grid">
+          <!-- position-based stats injected dynamically -->
+        </div>
+      </div>
+      
+      <div class="pcard-footer">
+        <span class="info-icon">ℹ️</span> Form factors dynamically scale in-game passing accuracy, tackle speed, shooting clinicality, and save rate.
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════ VOICE CONTROL ═══════════════ -->
+  <div id="voice-feedback" class="voice-feedback hidden">
+    <span class="voice-feedback-icon"></span>
+    <div>
+      <div class="voice-feedback-text"></div>
+      <div class="voice-feedback-sub"></div>
+    </div>
+  </div>
+  <div id="voice-transcript" class="voice-transcript hidden">
+    <span id="voice-transcript-text">Listening</span><span class="listening-dots"><span>.</span><span>.</span><span>.</span></span>
+  </div>
+
+  <script src="pitch.js?v=16"></script>
+  <script src="timeline.js?v=16"></script>
+  <script src="app.js?v=16"></script>
 </body>
 </html>
