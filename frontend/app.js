@@ -87,6 +87,9 @@ const App = (() => {
     renderCompetitionPills();
     await loadMatches();
     bindEvents();
+    initScrollReveal();
+    initCardTilt();
+    initButtonRipple();
     VoiceControl.init();
   }
 
@@ -319,14 +322,15 @@ const App = (() => {
     const grid = $('match-grid');
     grid.innerHTML = '';
 
-    matches.forEach((m) => {
+    matches.forEach((m, idx) => {
       const homeFlag = TEAM_FLAGS[m.home_team] || '🏳️';
       const awayFlag = TEAM_FLAGS[m.away_team] || '🏳️';
 
       const card = document.createElement('div');
-      card.className = 'match-card';
+      card.className = `match-card reveal stagger-${Math.min(idx, 8)}`;
       card.dataset.matchId = m.id;
       card.innerHTML = `
+        <div class="card-shine"></div>
         <div class="match-card-top">
           <span class="match-group">Group ${m.group}</span>
           <span class="match-date">${formatDate(m.date)}</span>
@@ -338,12 +342,12 @@ const App = (() => {
             </div>
             <span class="team-name" title="${m.home_team}">${m.home_team}</span>
           </div>
-          
+
           <div class="vs-badge">
             <span class="match-score">${m.home_score} - ${m.away_score}</span>
             <span class="vs-text">VS</span>
           </div>
-          
+
           <div class="team-info">
             <div class="flag-wrapper">
               <span class="team-flag">${awayFlag}</span>
@@ -369,9 +373,7 @@ const App = (() => {
       return;
     }
 
-    $('competition-section').classList.add('hidden');
-    $('tactical-board').classList.remove('hidden');
-    $('results-section').classList.add('hidden');
+    switchSection('tactical-board', ['competition-section', 'results-section']);
 
     const mic = $('voice-mic-btn');
     if (mic) mic.classList.remove('hidden');
@@ -1222,9 +1224,7 @@ const App = (() => {
 
   // ── Show results ──
   function showResults(data, minute) {
-    $('tactical-board').classList.add('hidden');
-    $('results-section').classList.remove('hidden');
-    $('results-section').scrollIntoView({ behavior: 'smooth' });
+    switchSection('results-section', ['tactical-board']);
 
     // Gather and sort all segments
     const sortedSegments = [...simulationSegments].sort((a, b) => a.fromMinute - b.fromMinute);
@@ -1323,9 +1323,7 @@ const App = (() => {
   // ── Bind events ──
   function bindEvents() {
     $('back-to-matches').addEventListener('click', () => {
-      $('tactical-board').classList.add('hidden');
-      $('results-section').classList.add('hidden');
-      $('competition-section').classList.remove('hidden');
+      switchSection('competition-section', ['tactical-board', 'results-section']);
       selectedMatch = null;
     });
 
@@ -1405,17 +1403,12 @@ const App = (() => {
     });
 
     $('try-again-btn').addEventListener('click', () => {
-      $('results-section').classList.add('hidden');
-      $('tactical-board').classList.remove('hidden');
-      $('tactical-board').scrollIntoView({ behavior: 'smooth' });
+      switchSection('tactical-board', ['results-section']);
     });
 
     $('new-match-btn').addEventListener('click', () => {
-      $('results-section').classList.add('hidden');
-      $('tactical-board').classList.add('hidden');
-      $('competition-section').classList.remove('hidden');
+      switchSection('competition-section', ['results-section', 'tactical-board']);
       selectedMatch = null;
-      window.scrollTo({ top: 0, behavior: 'smooth' });
     });
 
     // Wire up Voice Mic click events
@@ -2152,6 +2145,133 @@ const App = (() => {
   function closePlayerFormCard() {
     $('player-form-card').classList.add('hidden');
     PitchRenderer.clearSelection();
+  }
+
+  // ═══════════════════════════════════════════
+  // UI Enhancements — Scroll Reveal, 3D Tilt, Ripple, Section Transitions
+  // ═══════════════════════════════════════════
+
+  // ── Scroll Reveal with IntersectionObserver ──
+  function initScrollReveal() {
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('visible');
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.1, rootMargin: '0px 0px -40px 0px' });
+
+    function observeElements() {
+      document.querySelectorAll('.reveal, .reveal-scale, .reveal-left, .reveal-right').forEach(el => {
+        if (!el.classList.contains('visible')) {
+          observer.observe(el);
+        }
+      });
+    }
+
+    // Initial observe
+    observeElements();
+
+    // Re-observe when sections become visible (MutationObserver)
+    const sectionObs = new MutationObserver(() => {
+      requestAnimationFrame(observeElements);
+    });
+    document.querySelectorAll('.section').forEach(section => {
+      sectionObs.observe(section, { attributes: true, attributeFilter: ['class'] });
+    });
+
+    // Store for external use
+    window._revealObserver = { observe: observeElements };
+  }
+
+  // ── 3D Card Tilt on Match Cards ──
+  function initCardTilt() {
+    const grid = $('match-grid');
+    if (!grid) return;
+
+    grid.addEventListener('mousemove', (e) => {
+      const card = e.target.closest('.match-card');
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      const x = (e.clientX - rect.left) / rect.width;
+      const y = (e.clientY - rect.top) / rect.height;
+      const tiltX = (y - 0.5) * -10; // max 5 degrees
+      const tiltY = (x - 0.5) * 10;
+
+      card.style.transform = `perspective(800px) rotateX(${tiltX}deg) rotateY(${tiltY}deg) translateY(-6px) scale(1.02)`;
+
+      // Update shine position
+      const shine = card.querySelector('.card-shine');
+      if (shine) {
+        shine.style.setProperty('--shine-x', `${x * 100}%`);
+        shine.style.setProperty('--shine-y', `${y * 100}%`);
+      }
+    });
+
+    grid.addEventListener('mouseleave', (e) => {
+      const card = e.target.closest('.match-card');
+      if (card) {
+        card.style.transform = '';
+      }
+    }, true);
+
+    // Also reset on card mouseleave specifically
+    grid.addEventListener('mouseout', (e) => {
+      if (e.target.classList?.contains('match-card') || e.target.closest?.('.match-card')) {
+        const card = e.target.classList?.contains('match-card') ? e.target : e.target.closest('.match-card');
+        if (card && !card.contains(e.relatedTarget)) {
+          card.style.transform = '';
+        }
+      }
+    });
+  }
+
+  // ── Button Ripple Effect ──
+  function initButtonRipple() {
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('.simulate-btn, .btn-secondary, .comp-pill, .btn-refresh');
+      if (!btn) return;
+
+      const rect = btn.getBoundingClientRect();
+      const size = Math.max(rect.width, rect.height) * 1.5;
+      const x = e.clientX - rect.left - size / 2;
+      const y = e.clientY - rect.top - size / 2;
+
+      const ripple = document.createElement('span');
+      ripple.className = 'btn-ripple';
+      ripple.style.cssText = `width:${size}px;height:${size}px;left:${x}px;top:${y}px;`;
+      btn.style.position = btn.style.position || 'relative';
+      btn.appendChild(ripple);
+
+      ripple.addEventListener('animationend', () => ripple.remove());
+    });
+  }
+
+  // ── Smooth Section Transitions ──
+  function switchSection(showId, hideIds) {
+    const showEl = $(showId);
+    const hideEls = hideIds.map(id => $(id)).filter(Boolean);
+
+    // Immediately hide others
+    hideEls.forEach(el => {
+      el.classList.add('hidden');
+      el.classList.remove('section-exit', 'section-enter');
+    });
+
+    // Show target with entrance animation
+    if (showEl) {
+      showEl.classList.remove('hidden');
+      showEl.classList.add('section-enter');
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          showEl.classList.remove('section-enter');
+          showEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          // Trigger reveal observer for newly visible elements
+          if (window._revealObserver) window._revealObserver.observe();
+        });
+      });
+    }
   }
 
   return { init };
