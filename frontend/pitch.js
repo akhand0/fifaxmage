@@ -122,6 +122,8 @@ const PitchRenderer = (() => {
   // Drag-and-drop state
   let dragTarget = null;        // {marker, circle, num, tooltipG, tooltipBg, tooltipLabel, index}
   let dragOffset = { x: 0, y: 0 };
+  let dragStartScreenPos = null; // {x, y} to detect short clicks
+  let onPlayerClickCallback = null;
   let customPositions = {};     // index → {x, y} — user-overridden positions
 
   /* ── Create SVG element ── */
@@ -332,6 +334,7 @@ const PitchRenderer = (() => {
     const cy = parseFloat(circle.getAttribute('cy'));
     dragTarget = { index: i, circle, num, tooltipG, tooltipBg, tooltipLabel };
     dragOffset = { x: svgPt.x - cx, y: svgPt.y - cy };
+    dragStartScreenPos = { x: svgPt.x, y: svgPt.y };
     tooltipG.style.opacity = '1';
     circle.setAttribute('r', 2.6); // enlarge while dragging
     circle.setAttribute('stroke-width', '0.5');
@@ -365,11 +368,44 @@ const PitchRenderer = (() => {
     const { index, circle, tooltipG } = dragTarget;
     const nx = parseFloat(circle.getAttribute('cx'));
     const ny = parseFloat(circle.getAttribute('cy'));
+    
+    // Check if it's a short click rather than a dragging motion
+    if (dragStartScreenPos) {
+      const dx = nx - (dragStartScreenPos.x - dragOffset.x);
+      const dy = ny - (dragStartScreenPos.y - dragOffset.y);
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      
+      // If moved less than 0.8 SVG units, treat as a click
+      if (dist < 0.8) {
+        // Clear all previous selections first
+        const markers = playerGroup.querySelectorAll('.player-marker');
+        markers.forEach((m, idx) => {
+          const c = m.querySelector('circle');
+          if (idx === index) {
+            m.classList.add('selected');
+            c.setAttribute('stroke', '#ffd740'); // yellow gold glow
+            c.setAttribute('stroke-width', '0.55');
+          } else {
+            m.classList.remove('selected');
+            c.setAttribute('stroke', 'rgba(255,255,255,0.9)');
+            c.setAttribute('stroke-width', '0.35');
+          }
+        });
+        
+        if (onPlayerClickCallback) {
+          onPlayerClickCallback(index);
+        }
+      }
+    }
+    
     customPositions[index] = { x: nx, y: ny };
     circle.setAttribute('r', 2.2);
-    circle.setAttribute('stroke-width', '0.35');
+    if (!circle.parentNode.classList.contains('selected')) {
+      circle.setAttribute('stroke-width', '0.35');
+    }
     tooltipG.style.opacity = '0';
     dragTarget = null;
+    dragStartScreenPos = null;
   }
 
   /* ── Render Formation ── */
@@ -996,7 +1032,21 @@ const PitchRenderer = (() => {
       else if (dist < 45) w *= 1.2;
       else w *= 0.3;
 
-      // Phase-based directional preference
+      // ── ATTACKER WITH BALL — almost never pass backward ──
+      if (fromZone === 'att') {
+        if (toZone === 'att') {
+          w *= 5;        // strongly prefer other attackers (one-twos, crosses)
+        } else if (toZone === 'mid' && p.baseX > 40) {
+          w *= 1.5;      // nearby attacking midfielders OK
+        } else if (toZone === 'mid') {
+          w *= 0.08;     // deep midfielders almost never
+        } else if (toZone === 'def' || toZone === 'gk') {
+          w *= 0.02;     // back-pass to defense is nearly impossible
+        }
+        return { player: p, weight: Math.max(w, 0.02) };
+      }
+
+      // ── Phase-based directional preference for non-attackers ──
       if (playPhase <= 1) {
         // Build-up: prefer forward or lateral
         if (p.baseX > fromPlayer.baseX) w *= 2.5;
@@ -1037,6 +1087,63 @@ const PitchRenderer = (() => {
       possessor = starters[Math.floor(Math.random() * starters.length)];
     }
 
+    // ── ATTACKER SOLO SHOT: if an attacker is in a dangerous position, chance to shoot ──
+    const possZone = classifyPlayerZone(possessor.baseX, false);
+    const inDangerZone = possessor.curX > 60; // past the 60-yard line (attacking third)
+
+    if (possZone === 'att' && inDangerZone && !shotSequenceActive && Math.random() < 0.40) {
+      // 40% chance: attacker takes a shot at goal instead of passing!
+      shotSequenceActive = true;
+      shotPhase = 0;
+      shotTargetX = W - 2;
+      shotTargetY = H / 2 + (Math.random() - 0.5) * 12;
+
+      // Immediately move to shoot phase (skip the "rush" since we're already there)
+      passFromX = possessor.curX;
+      passFromY = possessor.curY;
+      passToX = shotTargetX;
+      passToY = shotTargetY;
+      const sdx = passToX - passFromX;
+      const sdy = passToY - passFromY;
+      const sdist = Math.hypot(sdx, sdy);
+      passMidX = (passFromX + passToX) / 2 + (sdist > 0 ? (-sdy / sdist) * (Math.random() * 5 - 2.5) : 0);
+      passMidY = (passFromY + passToY) / 2 + (sdist > 0 ? (sdx / sdist) * (Math.random() * 5 - 2.5) : 0);
+      passDuration = 400 + Math.random() * 300; // fast shot
+      passStartTime = now;
+      shotPhase = 1; // ball flying toward goal
+      passTarget = { curX: shotTargetX, curY: shotTargetY, isOpp: true }; // dummy
+
+      updateLiveHUD(possessor, 'goes for goal! Takes a powerful shot! ⚡');
+      return;
+    }
+
+    // ── ATTACKER DRIBBLE FORWARD: if attacker and not too close to goal, dribble ──
+    if (possZone === 'att' && possessor.curX < 75 && Math.random() < 0.25) {
+      // 25% chance: attacker dribbles forward toward goal
+      const dribbleX = Math.min(W - 8, possessor.curX + 8 + Math.random() * 6);
+      const dribbleY = possessor.curY + (Math.random() - 0.5) * 6;
+
+      passFromX = possessor.curX;
+      passFromY = possessor.curY;
+      passToX = dribbleX;
+      passToY = Math.max(4, Math.min(H - 4, dribbleY));
+      passMidX = (passFromX + passToX) / 2;
+      passMidY = (passFromY + passToY) / 2;
+      passDuration = 600 + Math.random() * 400; // dribble speed
+      passStartTime = now;
+      passTarget = possessor; // ball stays with same player (self-pass / dribble)
+
+      // Move the player's base position forward temporarily
+      possessor.curX = dribbleX;
+      possessor.curY = Math.max(4, Math.min(H - 4, dribbleY));
+
+      updateLiveHUD(possessor, 'surges forward with the ball! 🏃');
+
+      playPhase = 2; // force attack phase after dribble
+      return;
+    }
+
+    // ── Normal pass ──
     const target = pickPassTarget(possessor);
     passTarget = target;
 
@@ -1508,6 +1615,24 @@ const PitchRenderer = (() => {
     shotPhase = 0;
   }
 
+  function registerOnPlayerClick(cb) {
+    onPlayerClickCallback = cb;
+  }
+
+  function clearSelection() {
+    if (playerGroup) {
+      const markers = playerGroup.querySelectorAll('.player-marker');
+      markers.forEach(m => {
+        m.classList.remove('selected');
+        const c = m.querySelector('circle');
+        if (c) {
+          c.setAttribute('stroke', 'rgba(255,255,255,0.9)');
+          c.setAttribute('stroke-width', '0.35');
+        }
+      });
+    }
+  }
+
   return {
     init,
     renderFormation,
@@ -1519,5 +1644,7 @@ const PitchRenderer = (() => {
     startSimAnimation,
     stopSimAnimation,
     triggerSimEvent,
+    registerOnPlayerClick,
+    clearSelection,
   };
 })();

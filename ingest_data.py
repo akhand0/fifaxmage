@@ -122,6 +122,24 @@ def ingest_squads(es):
                     "passing": {"type": "integer"},
                     "defending": {"type": "integer"},
                     "physical": {"type": "integer"},
+                    "recent_form_rating": {"type": "float"},
+                    "last_10_matches": {
+                        "type": "nested",
+                        "properties": {
+                            "opponent": {"type": "keyword"},
+                            "rating": {"type": "float"},
+                            "goals": {"type": "integer"},
+                            "assists": {"type": "integer"},
+                            "shots": {"type": "integer"},
+                            "passes_attempted": {"type": "integer"},
+                            "passes_completed": {"type": "integer"},
+                            "tackles_attempted": {"type": "integer"},
+                            "tackles_completed": {"type": "integer"},
+                            "saves": {"type": "integer"},
+                            "clean_sheets": {"type": "integer"},
+                            "minutes_played": {"type": "integer"}
+                        }
+                    }
                 }
             }
         }

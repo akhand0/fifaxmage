@@ -285,6 +285,59 @@ def get_team_squad(team_name: str) -> dict:
     }
 
 
+def _get_player_form_summary(team_name: str, player_name: str) -> dict:
+    """Helper to extract a player's aggregated recent form and last 10 match stats."""
+    squads = _load_squads()
+    team_data = squads.get("squads", {}).get(team_name)
+    if not team_data:
+        return {}
+        
+    for p in team_data.get("players", []):
+        if p["name"].lower() == player_name.lower() or player_name.lower() in p["name"].lower():
+            last_10 = p.get("last_10_matches", [])
+            recent_form_rating = p.get("recent_form_rating", 7.0)
+            form_mult = round(1.0 + (recent_form_rating - 7.0) * 0.08, 3)
+            
+            if recent_form_rating >= 7.8:
+                status = "HOT STREAK (🔥)"
+            elif recent_form_rating <= 6.2:
+                status = "SLUMP (❄️)"
+            else:
+                status = "SOLID (⚡)"
+                
+            goals = sum(m.get("goals", 0) for m in last_10)
+            assists = sum(m.get("assists", 0) for m in last_10)
+            shots = sum(m.get("shots", 0) for m in last_10)
+            
+            pass_att = sum(m.get("passes_attempted", 0) for m in last_10)
+            pass_comp = sum(m.get("passes_completed", 0) for m in last_10)
+            pass_pct = round((pass_comp / pass_att * 100.0), 1) if pass_att > 0 else 0.0
+            
+            tack_att = sum(m.get("tackles_attempted", 0) for m in last_10)
+            tack_comp = sum(m.get("tackles_completed", 0) for m in last_10)
+            tack_pct = round((tack_comp / tack_att * 100.0), 1) if tack_att > 0 else 0.0
+            
+            saves = sum(m.get("saves", 0) for m in last_10)
+            
+            return {
+                "name": p["name"],
+                "position": p["position"],
+                "overall": p["overall"],
+                "recent_form_rating": recent_form_rating,
+                "form_multiplier": form_mult,
+                "form_status": status,
+                "recent_stats_last_10_matches": {
+                    "goals": goals,
+                    "assists": assists,
+                    "shots": shots,
+                    "pass_accuracy_pct": pass_pct,
+                    "tackle_success_pct": tack_pct,
+                    "saves": saves
+                }
+            }
+    return {}
+
+
 def build_simulation_context(
     match_id: str,
     minute: int,
@@ -347,6 +400,21 @@ def build_simulation_context(
     # Minutes remaining
     minutes_remaining = 90 - minute
 
+    # Build form and attributes summaries for all players on the pitch
+    player_form_summaries = {}
+    home_team = match_state.get("home_team")
+    away_team = match_state.get("away_team")
+    
+    for p_name in match_state.get("home_players_on_pitch", []):
+        summary = _get_player_form_summary(home_team, p_name)
+        if summary:
+            player_form_summaries[p_name] = summary
+            
+    for p_name in match_state.get("away_players_on_pitch", []):
+        summary = _get_player_form_summary(away_team, p_name)
+        if summary:
+            player_form_summaries[p_name] = summary
+
     return {
         "simulation_request": {
             "match_id": match_id,
@@ -362,4 +430,5 @@ def build_simulation_context(
         },
         "match_state_at_intervention": match_state,
         "real_outcome_after_intervention": real_outcome,
+        "player_form_and_attributes": player_form_summaries,
     }

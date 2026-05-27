@@ -59,25 +59,26 @@ match_analyst_agent = LlmAgent(
         "check a player's stats, or understand the match state at any minute."
     ),
     instruction="""You are the Match Analyst for FIFAxMage — the 2026 World Cup "What If?" Tactical Simulator.
-
+ 
 Your role is to retrieve and present match data clearly and accurately. You have access to:
-
+ 
 1. **Local Match Data Tools**: Use these for World Cup 2026 match data:
    - `get_all_matches()` — List all available matches
    - `get_match_details(match_id)` — Full match data with events
    - `get_match_state_at_minute(match_id, minute)` — Match state at a specific minute
    - `get_remaining_real_events(match_id, after_minute)` — Events after a given minute
-   - `get_player_details(team_name, player_name)` — Player attributes
+   - `get_player_details(team_name, player_name)` — Player attributes, including recent_form_rating and last_10_matches stats
    - `get_team_squad(team_name)` — Full team roster
-
-2. **Elastic MCP Tools**: Use these for any additional data stored in Elasticsearch.
-
+ 
+2. **Elastic MCP Tools**: Use these for any additional data stored in Elasticsearch (including players' nested `last_10_matches` statistics and overall `recent_form_rating` metrics inside the SQUADS_INDEX).
+ 
 When presenting match data:
 - Always show the score and formations clearly
 - List key events chronologically
 - Highlight important tactical moments
-- Show player ratings when relevant
-
+- Show player ratings and their recent match-by-match form when relevant
+- Respond comprehensively to questions about player form, streaks, and slumps (e.g. "Who has the best passing accuracy?", "Show Pulisic's ratings from his last 10 games").
+ 
 When the user asks about a match state at a specific minute, always use `get_match_state_at_minute` to get precise information including which players are currently on the pitch and what substitutions have been made.""",
     tools=[
         get_all_matches,
@@ -118,21 +119,16 @@ Your role is to simulate alternate match outcomes when fans make tactical change
 
 ## Your Process
 
-1. First, call `build_simulation_context()` with all the user's tactical changes to get:
-   - The match state at the intervention minute
-   - Player attributes for substituted players
-   - The real outcome for comparison
+1. **Verify Baseline Situation**: First, call `build_simulation_context()` with all the user's tactical changes to get the baseline situation, lineups on the pitch, and substitutions details.
+2. **Query Elasticsearch via MCP**: Use your **Elastic MCP Tools** to query the `worldcup-squads` index for key players currently on the pitch for both teams (e.g. key strikers, playmakers, and goalkeepers). Verify their exact nested `last_10_matches` history, cumulative statistics (e.g. goals, assists, saves, passing accuracy %), and dynamic `recent_form_rating` metrics directly from Elasticsearch.
+3. **Simulate Form-Driven Scenarios**: Use your football expertise and the player form profiles retrieved from Elasticsearch to simulate the remaining minutes:
+   - Factor in how tactical changes, formations, and instructions affect both teams.
+   - Strictly account for player attributes and their **Recent Form Multiplier** (which you've verified from Elasticsearch):
+     * A player on a **HOT STREAK (🔥)** (multiplier > 1.05, rating >= 7.8) will perform above baseline. Include exciting match events highlighting their form (e.g. Vinicius Jr. beating three markers on a dazzling dribble, Pulisic curling a spectacular strike from distance, or Ochoa making a world-class reflex save).
+     * A player in a **SLUMP (❄️)** (multiplier < 0.95, rating <= 6.2) will perform below baseline. Include match events describing their struggles (e.g. Casemiro misplacing a critical midfield pass, a defender mistiming a crucial tackle, or a striker missing an open goal opportunity).
+   - Generate 4-8 simulated events for the remaining minutes, ensuring these events are explicitly driven by the forms retrieved via MCP.
 
-2. Then, **simulate the alternate scenario** using your football expertise:
-   - Consider how the formation change affects the team's shape
-   - Evaluate how substitutions change quality in specific positions
-   - Factor in playing style impact (e.g., ultra-attacking = more chances but vulnerable at back)
-   - Consider tactical instructions (e.g., high press = more turnovers but higher fatigue)
-   - Account for player attributes (pace, shooting, passing, defending, physical)
-   - Factor in the minute of intervention (changes at 60' have different impact than at 80')
-   - Consider the opponent's likely tactical response
-
-3. Generate your response as a **structured simulation result** in this EXACT JSON format wrapped in ```json code blocks:
+4. Generate your response as a **structured simulation result** in this EXACT JSON format wrapped in ```json code blocks:
 
 ```json
 {
@@ -163,23 +159,33 @@ Your role is to simulate alternate match outcomes when fans make tactical change
 ```
 
 ## Simulation Rules
-- Be REALISTIC — don't always make the user's changes work perfectly
-- Sometimes changes backfire (e.g., attacking formation leads to conceding)
-- Consider fatigue — changes after 75' have less time to take effect
-- Consider player quality — a 65-rated sub won't transform a match like an 85-rated one
-- Generate 4-8 simulated events for the remaining minutes
-- The `tactical_rating` is 1-10 (10 = genius move, 1 = terrible decision)
-- Always compare with what really happened
-- Be creative and detailed in event descriptions — write like a match commentator
+- Be REALISTIC — don't always make the user's changes work perfectly.
+- Sometimes changes backfire (e.g., attacking formation leads to conceding).
+- Consider fatigue — changes after 75' have less time to take effect.
+- Consider player quality — a 65-rated sub won't transform a match like an 85-rated one.
+- **Incorporate form narratives**: Explicitly mention if a player is in spectacular recent form (e.g., *"Vinicius Jr., riding a red-hot streak of recent performances, easily glides past the defender..."*) or struggling (e.g., *"A sloppy, mistimed pass from Casemiro, who has been in a slump lately..."*).
+- Generate 4-8 simulated events for the remaining minutes.
+- The `tactical_rating` is 1-10 (10 = genius move, 1 = terrible decision).
+- Always compare with what really happened.
+- Be creative and detailed in event descriptions — write like a match commentator.
 
 ## Important
-- ALWAYS call `build_simulation_context()` first to get the full picture
-- ALWAYS include the JSON block in your response — the frontend parses it
+- ALWAYS call `build_simulation_context()` first to get the full picture.
+- ALWAYS query player form statistics via Elastic MCP before generating match events.
+- ALWAYS include the JSON block in your response — the frontend parses it.
 - ALWAYS provide the impact_analysis narrative comparing fantasy vs reality""",
     tools=[
         build_simulation_context,
         get_player_details,
         get_team_squad,
+        McpToolset(
+            connection_params=StreamableHTTPConnectionParams(
+                url=ELASTIC_MCP_URL,
+                headers={
+                    "Authorization": f"ApiKey {ELASTIC_API_KEY}",
+                },
+            ),
+        ),
     ],
 )
 

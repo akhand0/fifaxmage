@@ -18,7 +18,7 @@ const App = (() => {
   let simAnimFrameId = null;
   let isPaused = false;
   let pausedMinute = 0;
-  let nextAutoPauseMinute = 0;
+
   let initialSimulationStartMinute = 0;
   let simulationSegments = [];
   let simStartTime = 0;
@@ -32,6 +32,8 @@ const App = (() => {
   let usingFallback = false;
   let fallbackIndex = 0;
   let warmupTimerId = null;
+
+  let telemetryIntervalId = null;
 
   // Team colors
   const TEAM_COLORS = {
@@ -85,6 +87,7 @@ const App = (() => {
     renderCompetitionPills();
     await loadMatches();
     bindEvents();
+    VoiceControl.init();
   }
 
   // ── Load available live competitions from ES ──
@@ -370,6 +373,9 @@ const App = (() => {
     $('tactical-board').classList.remove('hidden');
     $('results-section').classList.add('hidden');
 
+    const mic = $('voice-mic-btn');
+    if (mic) mic.classList.remove('hidden');
+
     $('tactical-match-title').textContent =
       `${selectedMatch.home_team} ${selectedMatch.home_score}-${selectedMatch.away_score} ${selectedMatch.away_team}`;
 
@@ -408,6 +414,12 @@ const App = (() => {
   // ── Pitch ──
   function initPitch() {
     PitchRenderer.init('pitch-svg-container');
+    PitchRenderer.registerOnPlayerClick((index) => {
+      const lineup = selectedMatch[`${selectedTeamSide}_lineup`];
+      if (lineup && lineup[index]) {
+        showPlayerFormCard(lineup[index].name);
+      }
+    });
     renderPitchFormation();
   }
 
@@ -688,14 +700,9 @@ const App = (() => {
     overlay.classList.remove('paused');
     isPaused = false;
 
-    // Initialize auto-pause interval
-    const autoPauseCheckbox = $('auto-pause-checkbox');
-    const autoPauseEnabled = autoPauseCheckbox ? autoPauseCheckbox.checked : true;
-    if (autoPauseEnabled) {
-      nextAutoPauseMinute = Math.min(90, minute + 15);
-    } else {
-      nextAutoPauseMinute = 99;
-    }
+    const mic = $('voice-mic-btn');
+    if (mic) mic.classList.add('hidden');
+
 
     // Hide strategy editor, show live panels and pause button
     $('sim-strategy-editor').classList.add('hidden');
@@ -710,7 +717,7 @@ const App = (() => {
     if (!isResume) {
       $('sim-progress-fill').style.width = '0%';
       $('sim-minute-display').textContent = `${minute.toString().padStart(2, '0')}:00`;
-      $('sim-commentary').innerHTML = '<p class="sim-comment active">🧠 AI is running tactical deep-simulation... analyzing squad chemistry, player attributes and formations...</p>';
+      startSimulatingTelemetry(false);
       simulationSegments = [];
       
       // Initialize live score based on starting minute (0-0 for minute 0, or current score at minute M)
@@ -718,7 +725,7 @@ const App = (() => {
       simAwayScore = (minute === 0) ? 0 : ((matchState && matchState.current_score) ? matchState.current_score.away : 0);
       $('sim-live-score').textContent = `${simHomeScore} - ${simAwayScore}`;
     } else {
-      $('sim-commentary').innerHTML = '<p class="sim-comment active">🧠 AI is recalculating tactical shifts and projecting new scenarios...</p>';
+      startSimulatingTelemetry(true);
     }
 
     // Synchronize speed selector buttons active states
@@ -749,6 +756,11 @@ const App = (() => {
 
   function runSimPlayback(minute, targetScore, isResume = false) {
     if (isPaused) return;
+
+    if (telemetryIntervalId) {
+      clearInterval(telemetryIntervalId);
+      telemetryIntervalId = null;
+    }
 
     // Clear "AI is analysing..."
     $('sim-commentary').innerHTML = '';
@@ -829,13 +841,6 @@ const App = (() => {
     const overallProgress = (currentMin / 93) * 100;
     $('sim-progress-fill').style.width = `${overallProgress}%`;
 
-    // Check if we hit the auto-pause boundary (every 15 simulated minutes)
-    const autoPauseCheckbox = $('auto-pause-checkbox');
-    const autoPauseEnabled = autoPauseCheckbox ? autoPauseCheckbox.checked : true;
-    if (autoPauseEnabled && currentMin >= nextAutoPauseMinute && nextAutoPauseMinute < 90) {
-      pauseSimulation(nextAutoPauseMinute);
-      return;
-    }
 
     if (usingFallback) {
       while (fallbackIndex < FALLBACK_COMMENTS.length && FALLBACK_COMMENTS[fallbackIndex].gameSecond <= currentSimSeconds) {
@@ -942,9 +947,6 @@ const App = (() => {
       });
     }
 
-    const clockDisplay = $('sim-minute-display');
-    const timestamp = clockDisplay ? clockDisplay.textContent : '00:00';
-
     bubble.innerHTML = `
       <span class="sim-comment-time">${timestamp}</span>
       <span class="sim-comment-text">${text}</span>
@@ -970,6 +972,10 @@ const App = (() => {
       clearTimeout(warmupTimerId);
       warmupTimerId = null;
     }
+    if (telemetryIntervalId) {
+      clearInterval(telemetryIntervalId);
+      telemetryIntervalId = null;
+    }
     stopCommentaryStream();
     isPaused = false;
     PitchRenderer.stopSimAnimation();
@@ -979,6 +985,9 @@ const App = (() => {
     $('sim-strategy-editor').classList.add('hidden');
     $('sim-action-card').classList.remove('hidden');
     $('sim-commentary-container').classList.remove('hidden');
+
+    const mic = $('voice-mic-btn');
+    if (mic && selectedMatch) mic.classList.remove('hidden');
   }
 
   // ── Pause Simulation ──
@@ -1069,7 +1078,6 @@ const App = (() => {
     });
   }
 
-  // ── Resume Simulation ──
   // ── Resume Simulation ──
   async function resumeSimulation() {
     const team = selectedMatch[`${selectedTeamSide}_team`];
@@ -1409,6 +1417,41 @@ const App = (() => {
       selectedMatch = null;
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
+
+    // Wire up Voice Mic click events
+    const mainMic = $('voice-mic-btn');
+    const simMic = $('sim-voice-mic-btn');
+
+    if (mainMic) {
+      mainMic.addEventListener('click', () => {
+        VoiceControl.start(mainMic);
+      });
+    }
+
+    if (simMic) {
+      simMic.addEventListener('click', () => {
+        VoiceControl.start(simMic);
+      });
+    }
+
+    // Close player card events
+    const closeBtn = $('player-card-close');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', closePlayerFormCard);
+    }
+    const formCard = $('player-form-card');
+    if (formCard) {
+      formCard.addEventListener('click', (e) => {
+        if (e.target === formCard) {
+          closePlayerFormCard();
+        }
+      });
+    }
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closePlayerFormCard();
+      }
+    });
   }
 
   // ── Helpers ──
@@ -1478,6 +1521,637 @@ const App = (() => {
       requestAnimationFrame(draw);
     }
     draw();
+  }
+
+  // ── Voice Control Module ──
+  let recognition = null;
+  let isListening = false;
+  let activeMicBtn = null;
+
+  const VoiceControl = {
+    init() {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        console.warn('Speech Recognition not supported in this browser.');
+        return;
+      }
+
+      recognition = new SpeechRecognition();
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      recognition.lang = 'en-US';
+
+      recognition.onstart = () => {
+        isListening = true;
+        if (activeMicBtn) {
+          activeMicBtn.classList.add('listening');
+          activeMicBtn.classList.remove('processing');
+        }
+        const statusText = $('voice-status-text');
+        const subLabel = $('voice-sub-label');
+        if (statusText) statusText.textContent = 'LISTENING';
+        if (subLabel) subLabel.textContent = 'Speak command...';
+        showTranscriptBubble('Listening...');
+      };
+
+      recognition.onresult = async (event) => {
+        const transcript = event.results[0][0].transcript;
+        console.log('Voice recognized transcript:', transcript);
+        showTranscriptBubble(`"${transcript}"`);
+        
+        if (activeMicBtn) {
+          activeMicBtn.classList.remove('listening');
+          activeMicBtn.classList.add('processing');
+        }
+        const statusText = $('voice-status-text');
+        const subLabel = $('voice-sub-label');
+        if (statusText) statusText.textContent = 'THINKING';
+        if (subLabel) subLabel.textContent = 'Gemini parsing...';
+
+        await VoiceControl.handleTranscript(transcript);
+      };
+
+      recognition.onerror = (event) => {
+        console.error('Speech recognition error:', event.error);
+        showVoiceFeedback('Error listening', event.error === 'not-allowed' ? 'Microphone permission denied.' : 'Try speaking again.', 'error');
+        VoiceControl.stop();
+      };
+
+      recognition.onend = () => {
+        isListening = false;
+        if (activeMicBtn && !activeMicBtn.classList.contains('processing')) {
+          activeMicBtn.classList.remove('listening');
+        }
+        if (activeMicBtn && !activeMicBtn.classList.contains('processing')) {
+          hideTranscriptBubble();
+          const statusText = $('voice-status-text');
+          const subLabel = $('voice-sub-label');
+          if (statusText) statusText.textContent = 'VOICE';
+          if (subLabel) subLabel.textContent = 'Click to Talk';
+        }
+      };
+    },
+
+    start(btn) {
+      if (!recognition) {
+        showVoiceFeedback('Not Supported', 'Speech recognition is not supported in this browser.', 'error');
+        return;
+      }
+      if (isListening) {
+        VoiceControl.stop();
+        return;
+      }
+      activeMicBtn = btn;
+      try {
+        recognition.start();
+      } catch (err) {
+        console.error('Failed to start speech recognition:', err);
+      }
+    },
+
+    stop() {
+      if (recognition && isListening) {
+        recognition.stop();
+      }
+      if (activeMicBtn) {
+        activeMicBtn.classList.remove('listening');
+        activeMicBtn.classList.remove('processing');
+      }
+      const statusText = $('voice-status-text');
+      const subLabel = $('voice-sub-label');
+      if (statusText) statusText.textContent = 'VOICE';
+      if (subLabel) subLabel.textContent = 'Click to Talk';
+      hideTranscriptBubble();
+    },
+
+    async handleTranscript(transcript) {
+      try {
+        const lowerText = transcript.toLowerCase().trim();
+        
+        if (!selectedMatch) {
+          const parsedMatchId = findMatchFromTranscript(transcript);
+          if (parsedMatchId) {
+            await selectMatch(parsedMatchId);
+            showVoiceFeedback('Match Selected', 'Selected match based on voice command.', 'success');
+            VoiceControl.stop();
+            return;
+          }
+          showVoiceFeedback('Select a Match First', 'Please select a match or say a team name (e.g. "Brazil") first.', 'error');
+          VoiceControl.stop();
+          return;
+        }
+
+        if (lowerText === 'pause' || lowerText === 'pause match' || lowerText === 'pause simulation') {
+          if (simAnimFrameId && !isPaused) {
+            pauseSimulation();
+            showVoiceFeedback('Simulation Paused', 'Paused the match via voice command.', 'success');
+            VoiceControl.stop();
+            return;
+          }
+        }
+        if (lowerText === 'resume' || lowerText === 'resume match' || lowerText === 'play' || lowerText === 'continue') {
+          if (isPaused) {
+            resumeSimulation();
+            showVoiceFeedback('Simulation Resumed', 'Resumed the match via voice command.', 'success');
+            VoiceControl.stop();
+            return;
+          }
+        }
+        if (lowerText === 'simulate' || lowerText === 'start match' || lowerText === 'start simulation') {
+          if ($('tactical-board') && !$('tactical-board').classList.contains('hidden') && !simAnimFrameId) {
+            simulate();
+            showVoiceFeedback('Starting Simulation', 'Simulating match via voice command.', 'success');
+            VoiceControl.stop();
+            return;
+          }
+        }
+
+        const side = selectedTeamSide;
+        const pitchPlayers = (matchState ? matchState[`${side}_players_on_pitch`] : []).map(p => typeof p === 'string' ? p : p.name);
+        const benchPlayers = (matchState ? matchState[`${side}_bench_available`] : []).map(p => typeof p === 'string' ? p : p.name);
+
+        const currentFormation = $('formation-select').value;
+        const currentStyle = $('style-value-label').textContent.toLowerCase().replace(' ', '_');
+        const currentInstructions = [];
+        document.querySelectorAll('.tactics-grid input:checked').forEach(cb => {
+          currentInstructions.push(cb.value);
+        });
+
+        const response = await fetch(`${API_BASE}/api/voice/command`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            transcript,
+            players_on_pitch: pitchPlayers,
+            bench_players: benchPlayers,
+            current_formation: currentFormation,
+            current_style: currentStyle,
+            current_instructions: currentInstructions
+          })
+        });
+
+        const data = await response.json();
+        if (data.success && data.actions) {
+          const actions = data.actions;
+          
+          if (actions.error) {
+            showVoiceFeedback('Unrecognized Command', actions.feedback, 'error');
+          } else {
+            VoiceControl.applyTacticalActions(actions);
+            showVoiceFeedback('Tactics Updated', actions.feedback, 'success');
+          }
+        } else {
+          showVoiceFeedback('Command Failed', 'Could not parse voice commands. Try again.', 'error');
+        }
+      } catch (err) {
+        console.error('Error handling voice command endpoint:', err);
+        showVoiceFeedback('Server Error', 'Failed to communicate with the tactical assistant.', 'error');
+      } finally {
+        VoiceControl.stop();
+      }
+    },
+
+    applyTacticalActions(actions) {
+      console.log('Applying tactical actions:', actions);
+
+      if (actions.formation) {
+        const inOverlay = !$('sim-overlay').classList.contains('hidden');
+        const targetSelect = inOverlay ? $('sim-formation-select') : $('formation-select');
+        
+        if (targetSelect) {
+          const options = Array.from(targetSelect.options).map(o => o.value);
+          if (options.includes(actions.formation)) {
+            targetSelect.value = actions.formation;
+            targetSelect.dispatchEvent(new Event('change'));
+          }
+        }
+      }
+
+      if (actions.style) {
+        const inOverlay = !$('sim-overlay').classList.contains('hidden');
+        if (inOverlay) {
+          const select = $('sim-style-select');
+          if (select) {
+            select.value = actions.style;
+            select.dispatchEvent(new Event('change'));
+          }
+        } else {
+          const slider = $('style-slider');
+          if (slider) {
+            let val = 50;
+            if (actions.style === 'ultra_defensive') val = 0;
+            else if (actions.style === 'defensive') val = 25;
+            else if (actions.style === 'balanced') val = 50;
+            else if (actions.style === 'attacking') val = 75;
+            else if (actions.style === 'ultra_attacking') val = 100;
+            
+            slider.value = val;
+            slider.dispatchEvent(new Event('input'));
+          }
+        }
+      }
+
+      if (actions.instructions_on && Array.isArray(actions.instructions_on)) {
+        const inOverlay = !$('sim-overlay').classList.contains('hidden');
+        const gridClass = inOverlay ? '.sim-tactics-grid' : '.tactics-grid';
+        actions.instructions_on.forEach(val => {
+          const cb = document.querySelector(`${gridClass} input[value="${val}"]`);
+          if (cb) {
+            cb.checked = true;
+            cb.dispatchEvent(new Event('change'));
+          }
+        });
+      }
+
+      if (actions.instructions_off && Array.isArray(actions.instructions_off)) {
+        const inOverlay = !$('sim-overlay').classList.contains('hidden');
+        const gridClass = inOverlay ? '.sim-tactics-grid' : '.tactics-grid';
+        actions.instructions_off.forEach(val => {
+          const cb = document.querySelector(`${gridClass} input[value="${val}"]`);
+          if (cb) {
+            cb.checked = false;
+            cb.dispatchEvent(new Event('change'));
+          }
+        });
+      }
+
+      if (actions.substitutions && Array.isArray(actions.substitutions) && actions.substitutions.length > 0) {
+        const inOverlay = !$('sim-overlay').classList.contains('hidden');
+        if (inOverlay) {
+          const outSelect = $('sim-sub-out');
+          const inSelect = $('sim-sub-in');
+          if (outSelect && inSelect) {
+            const sub = actions.substitutions[0];
+            const outOption = findClosestOption(outSelect, sub.out);
+            const inOption = findClosestOption(inSelect, sub.in);
+            
+            if (outOption) outSelect.value = outOption;
+            if (inOption) inSelect.value = inOption;
+          }
+        } else {
+          actions.substitutions.forEach((sub, index) => {
+            let rowIdx = index + 1;
+            if (rowIdx > subCount) {
+              addSubstitutionRow();
+            }
+            
+            const outSelect = $(`sub-out-${rowIdx}`);
+            const inSelect = $(`sub-in-${rowIdx}`);
+            
+            if (outSelect && inSelect) {
+              const outOption = findClosestOption(outSelect, sub.out);
+              const inOption = findClosestOption(inSelect, sub.in);
+              
+              if (outOption) outSelect.value = outOption;
+              if (inOption) inSelect.value = inOption;
+            }
+          });
+        }
+      }
+    }
+  };
+
+  function findClosestOption(selectElement, name) {
+    if (!name || !selectElement) return '';
+    const options = Array.from(selectElement.options).map(o => o.value).filter(val => val !== '');
+    if (options.length === 0) return '';
+    
+    const cleanName = name.toLowerCase().trim();
+    for (const opt of options) {
+      if (opt.toLowerCase().trim() === cleanName) return opt;
+    }
+    for (const opt of options) {
+      if (opt.toLowerCase().includes(cleanName) || cleanName.includes(opt.toLowerCase())) return opt;
+    }
+
+    let bestMatch = '';
+    let minDistance = 999;
+    
+    function getLevenshteinDistance(a, b) {
+      const matrix = [];
+      for (let i = 0; i <= b.length; i++) matrix[i] = [i];
+      for (let j = 0; j <= a.length; j++) matrix[0][j] = j;
+      for (let i = 1; i <= b.length; i++) {
+        for (let j = 1; j <= a.length; j++) {
+          if (b.charAt(i - 1) === a.charAt(j - 1)) {
+            matrix[i][j] = matrix[i - 1][j - 1];
+          } else {
+            matrix[i][j] = Math.min(
+              matrix[i - 1][j - 1] + 1,
+              matrix[i][j - 1] + 1,
+              matrix[i - 1][j] + 1
+            );
+          }
+        }
+      }
+      return matrix[b.length][a.length];
+    }
+
+    for (const opt of options) {
+      const dist = getLevenshteinDistance(cleanName, opt.toLowerCase());
+      if (dist < minDistance && dist < 5) {
+        minDistance = dist;
+        bestMatch = opt;
+      }
+    }
+    
+    return bestMatch || options[0];
+  }
+
+  function findMatchFromTranscript(transcript) {
+    if (!matches || matches.length === 0) return null;
+    const lowerText = transcript.toLowerCase();
+    
+    for (const m of matches) {
+      const home = m.home_team.toLowerCase();
+      const away = m.away_team.toLowerCase();
+      
+      if (lowerText.includes(home) || lowerText.includes(away)) {
+        return m.id;
+      }
+    }
+    return null;
+  }
+
+  function startSimulatingTelemetry(isResume = false) {
+    const container = $('sim-commentary');
+    if (!container) return;
+
+    if (telemetryIntervalId) {
+      clearInterval(telemetryIntervalId);
+    }
+
+    const home = selectedMatch ? selectedMatch.home_team : 'Home';
+    const away = selectedMatch ? selectedMatch.away_team : 'Away';
+    
+    container.innerHTML = `
+      <div class="telemetry-terminal">
+        <div class="telemetry-header">
+          <span class="telemetry-dot animate-pulse"></span>
+          <span class="telemetry-title">${isResume ? 'RECALCULATING SHIFTS' : 'AI TACTICAL DEEP SIMULATOR'}</span>
+        </div>
+        <div class="telemetry-bar-wrap">
+          <div class="telemetry-bar-fill"></div>
+        </div>
+        <div class="telemetry-logs" id="telemetry-logs"></div>
+      </div>
+    `;
+
+    const logsEl = $('telemetry-logs');
+    if (!logsEl) return;
+
+    const steps = isResume ? [
+      `📡 Syncing new parameters...`,
+      `📊 Analyzing strategic adjustments...`,
+      `🧠 Running new attribute projection models...`,
+      `📐 Shifting pitch heatmaps & duels...`,
+      `🔥 Activating custom instructions...`,
+      `📡 Tactical stream re-established!`,
+      `📣 Resuming simulation engine playback...`
+    ] : [
+      `📡 Connecting to World Cup Tactical MC Feed...`,
+      `🗂️ Ingesting squad chemistry & team profiles...`,
+      `📊 Comparing ${home} vs ${away} historic trends...`,
+      `🧠 Running 10,000 algorithmic gameplay paths...`,
+      `📐 Calculating custom manager modifiers...`,
+      `🔥 Resolving player dual attributes...`,
+      `📡 Seeding commentary stream with target results...`,
+      `📣 Deep simulation ready. Let's kickoff!`
+    ];
+
+    let currentStep = 0;
+
+    function addLog() {
+      if (currentStep >= steps.length) {
+        clearInterval(telemetryIntervalId);
+        return;
+      }
+      
+      const p = document.createElement('p');
+      p.className = 'telemetry-log-item';
+      
+      const timeStr = ((currentStep * 0.25).toFixed(2)) + 's';
+      p.innerHTML = `<span class="telemetry-time">[${timeStr}]</span> <span class="telemetry-text">${steps[currentStep]}</span>`;
+      
+      logsEl.appendChild(p);
+      logsEl.scrollTop = logsEl.scrollHeight;
+      
+      currentStep++;
+    }
+
+    addLog();
+    telemetryIntervalId = setInterval(addLog, 250);
+  }
+
+  let feedbackTimer = null;
+  function showVoiceFeedback(title, text, type = 'success') {
+    const feedback = $('voice-feedback');
+    if (!feedback) return;
+
+    clearTimeout(feedbackTimer);
+
+    feedback.className = `voice-feedback ${type}`;
+    feedback.querySelector('.voice-feedback-icon').textContent = type === 'success' ? '✅' : '⚠️';
+    feedback.querySelector('.voice-feedback-text').textContent = title;
+    feedback.querySelector('.voice-feedback-sub').textContent = text;
+
+    feedback.classList.remove('hidden');
+
+    feedbackTimer = setTimeout(() => {
+      feedback.classList.add('hidden');
+    }, 5000);
+  }
+
+  function showTranscriptBubble(text) {
+    const bubble = $('voice-transcript');
+    const bubbleText = $('voice-transcript-text');
+    if (!bubble || !bubbleText) return;
+
+    bubbleText.textContent = text;
+    bubble.classList.remove('hidden');
+  }
+
+  function hideTranscriptBubble() {
+    const bubble = $('voice-transcript');
+    if (bubble) {
+      bubble.classList.add('hidden');
+    }
+  }
+
+  // ── Player Form Overlay display logic ──
+  async function showPlayerFormCard(playerName) {
+    if (!selectedMatch) return;
+    const teamName = selectedMatch[`${selectedTeamSide}_team`];
+    
+    try {
+      const res = await fetch(`${API_BASE}/api/squads/${teamName}`);
+      const data = await res.json();
+      if (data.error) {
+        console.error("Failed to fetch squad:", data.error);
+        return;
+      }
+      
+      const squad = data.data;
+      const player = squad.players.find(p => p.name.toLowerCase() === playerName.toLowerCase() || p.name.toLowerCase().includes(playerName.toLowerCase()));
+      if (!player) {
+        console.error("Player not found in squad roster:", playerName);
+        return;
+      }
+      
+      // Populate Card HTML
+      $('pcard-name').textContent = player.name;
+      $('pcard-pos').textContent = player.position;
+      $('pcard-club').textContent = player.club || 'National Team';
+      $('pcard-age').textContent = player.age ? `${player.age} years` : 'Unknown';
+      
+      // Avatar initial
+      const initial = player.name ? player.name.charAt(0) : '🏃';
+      $('pcard-avatar').textContent = initial;
+      
+      // Position dot color
+      const dot = $('pcard-pos-dot');
+      dot.className = 'pcard-pos-dot'; // reset
+      const pos = player.position.toUpperCase();
+      if (pos === 'GK') {
+        dot.style.backgroundColor = '#ff9800'; 
+        dot.style.boxShadow = '0 0 8px #ff9800';
+      } else if (['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(pos)) {
+        dot.style.backgroundColor = '#ffd54f'; 
+        dot.style.boxShadow = '0 0 8px #ffd54f';
+      } else if (['CDM', 'CM', 'CAM', 'AM'].includes(pos)) {
+        dot.style.backgroundColor = '#00e676'; 
+        dot.style.boxShadow = '0 0 8px #00e676';
+      } else {
+        dot.style.backgroundColor = '#ff5252'; 
+        dot.style.boxShadow = '0 0 8px #ff5252';
+      }
+      
+      // Ratings and Modifier
+      $('pcard-ovr').textContent = player.overall;
+      const formRating = player.recent_form_rating || 7.0;
+      $('pcard-form').textContent = formRating.toFixed(1);
+      
+      const modifier = (formRating - 7.0) * 0.08 * 100.0;
+      const modEl = $('pcard-modifier');
+      const modBox = modEl.parentNode;
+      if (modifier >= 0) {
+        modEl.textContent = `+${modifier.toFixed(1)}%`;
+        modBox.className = 'pcard-rating-box highlight';
+      } else {
+        modEl.textContent = `${modifier.toFixed(1)}%`;
+        modBox.className = 'pcard-rating-box negative';
+      }
+      
+      // Status Badge
+      const statusEl = $('pcard-status');
+      statusEl.className = 'pcard-status-badge'; // reset
+      if (formRating >= 7.8) {
+        statusEl.textContent = '🔥 HOT STREAK';
+        statusEl.classList.add('hot');
+      } else if (formRating <= 6.2) {
+        statusEl.textContent = '❄️ SLUMP';
+        statusEl.classList.add('slump');
+      } else {
+        statusEl.textContent = '⚡ SOLID FORM';
+        statusEl.classList.add('solid');
+      }
+      
+      // Build Dynamic Ratings Sparkline/Bars SVG Chart
+      const last10 = player.last_10_matches || [];
+      const chartWrapper = $('pcard-chart');
+      chartWrapper.innerHTML = '';
+      
+      last10.forEach((m, idx) => {
+        const barWrap = document.createElement('div');
+        barWrap.className = 'pcard-chart-bar-wrap';
+        
+        const rating = m.rating || 6.0;
+        const heightPct = Math.max(15, Math.min(100, (rating / 10.0) * 100.0));
+        
+        const bar = document.createElement('div');
+        bar.className = 'pcard-chart-bar';
+        bar.style.height = `${heightPct}%`;
+        
+        if (rating >= 7.8) bar.classList.add('hot');
+        else if (rating <= 6.2) bar.classList.add('slump');
+        else bar.classList.add('solid');
+        
+        const label = document.createElement('span');
+        label.className = 'pcard-chart-lbl';
+        label.textContent = `M${idx+1}`;
+        
+        const tooltip = document.createElement('div');
+        tooltip.className = 'pcard-chart-tooltip';
+        tooltip.innerHTML = `
+          <strong>vs ${m.opponent}</strong><br/>
+          <span style="font-size: 8px; opacity: 0.8; color: var(--text-secondary); display: block; margin: 2px 0;">${m.competition || 'Match'}</span>
+          Rating: <strong>${rating.toFixed(1)}</strong> &bull; ${m.minutes_played}'
+        `;
+        
+        barWrap.appendChild(tooltip);
+        barWrap.appendChild(bar);
+        barWrap.appendChild(label);
+        chartWrapper.appendChild(barWrap);
+      });
+      
+      // Position-specific Cumulative Stats
+      const statsGrid = $('pcard-stats-grid');
+      statsGrid.innerHTML = '';
+      
+      const goals = last10.reduce((acc, m) => acc + (m.goals || 0), 0);
+      const assists = last10.reduce((acc, m) => acc + (m.assists || 0), 0);
+      const shots = last10.reduce((acc, m) => acc + (m.shots || 0), 0);
+      
+      const passAtt = last10.reduce((acc, m) => acc + (m.passes_attempted || 0), 0);
+      const passComp = last10.reduce((acc, m) => acc + (m.passes_completed || 0), 0);
+      const passAccuracy = passAtt > 0 ? ((passComp / passAtt) * 100.0).toFixed(1) : '0.0';
+      
+      const tackAtt = last10.reduce((acc, m) => acc + (m.tackles_attempted || 0), 0);
+      const tackComp = last10.reduce((acc, m) => acc + (m.tackles_completed || 0), 0);
+      const tackleSuccess = tackAtt > 0 ? ((tackComp / tackAtt) * 100.0).toFixed(1) : '0.0';
+      
+      const saves = last10.reduce((acc, m) => acc + (m.saves || 0), 0);
+      const cleanSheets = last10.reduce((acc, m) => acc + (m.clean_sheets || 0), 0);
+      
+      const createStatPill = (name, val) => `
+        <div class="pcard-stat-pill">
+          <span class="pcard-stat-name">${name}</span>
+          <span class="pcard-stat-val">${val}</span>
+        </div>
+      `;
+      
+      if (pos === 'GK') {
+        statsGrid.innerHTML += createStatPill('Total Saves', saves);
+        statsGrid.innerHTML += createStatPill('Clean Sheets', cleanSheets);
+        statsGrid.innerHTML += createStatPill('Pass Accuracy', `${passAccuracy}%`);
+        statsGrid.innerHTML += createStatPill('Passes Completed', `${passComp}/${passAtt}`);
+      } else if (['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(pos)) {
+        statsGrid.innerHTML += createStatPill('Clean Sheets', cleanSheets);
+        statsGrid.innerHTML += createStatPill('Tackles Won %', `${tackleSuccess}%`);
+        statsGrid.innerHTML += createStatPill('Tackles (Won/Att)', `${tackComp}/${tackAtt}`);
+        statsGrid.innerHTML += createStatPill('Pass Accuracy', `${passAccuracy}%`);
+      } else if (['CDM', 'CM', 'CAM', 'AM'].includes(pos)) {
+        statsGrid.innerHTML += createStatPill('Assists', assists);
+        statsGrid.innerHTML += createStatPill('Pass Accuracy', `${passAccuracy}%`);
+        statsGrid.innerHTML += createStatPill('Passes (Comp/Att)', `${passComp}/${passAtt}`);
+        statsGrid.innerHTML += createStatPill('Tackles (Won/Att)', `${tackComp}/${tackAtt}`);
+      } else { // Attackers
+        statsGrid.innerHTML += createStatPill('Goals Scored', goals);
+        statsGrid.innerHTML += createStatPill('Assists Provided', assists);
+        statsGrid.innerHTML += createStatPill('Shots Taken', shots);
+        statsGrid.innerHTML += createStatPill('Pass Accuracy', `${passAccuracy}%`);
+      }
+      
+      $('player-form-card').classList.remove('hidden');
+      
+    } catch (err) {
+      console.error("Error loading player form details:", err);
+    }
+  }
+
+  function closePlayerFormCard() {
+    $('player-form-card').classList.add('hidden');
+    PitchRenderer.clearSelection();
   }
 
   return { init };

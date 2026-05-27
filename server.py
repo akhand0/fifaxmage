@@ -619,6 +619,95 @@ async def api_chat(request: ChatRequest):
 
 
 # ──────────────────────────────────────────────────────────────
+# Voice Command Parser
+# ──────────────────────────────────────────────────────────────
+
+class VoiceCommandRequest(BaseModel):
+    transcript: str
+    players_on_pitch: list = []
+    bench_players: list = []
+    current_formation: str = "4-3-3"
+    current_style: str = "balanced"
+    current_instructions: list = []
+
+
+@app.post("/api/voice/command")
+async def api_voice_command(request: VoiceCommandRequest):
+    """
+    Parse a natural language voice command into structured tactical actions
+    using Gemini AI.
+    """
+    prompt = f"""You are a football tactical assistant parsing voice commands into structured JSON actions.
+
+The user said: "{request.transcript}"
+
+Current tactical state:
+- Formation: {request.current_formation}
+- Playing style: {request.current_style}
+- Active instructions: {', '.join(request.current_instructions) if request.current_instructions else 'none'}
+- Players on pitch: {', '.join(request.players_on_pitch) if request.players_on_pitch else 'unknown'}
+- Bench players: {', '.join(request.bench_players) if request.bench_players else 'unknown'}
+
+Parse the voice command into a JSON object with ONLY the fields that need to change. Valid values:
+
+FORMATIONS: "4-3-3", "4-4-2", "3-5-2", "4-2-3-1", "5-3-2", "3-4-3", "5-4-1"
+STYLES: "ultra_defensive", "defensive", "balanced", "attacking", "ultra_attacking"
+INSTRUCTIONS (can toggle on/off): "high_press", "counter_attack", "possession", "long_ball", "wing_play"
+SUBSTITUTIONS: Match player names to the closest available player from the lists above.
+
+Return ONLY a valid JSON object with these possible fields (omit fields that aren't changing):
+{{
+  "formation": "4-4-2",
+  "style": "attacking",
+  "instructions_on": ["high_press"],
+  "instructions_off": ["possession"],
+  "substitutions": [{{"out": "Player Name", "in": "Player Name"}}],
+  "feedback": "A brief, enthusiastic confirmation of what was changed (1-2 sentences, use football terminology)"
+}}
+
+IMPORTANT RULES:
+- If the user says something unrelated to tactics, return: {{"feedback": "I didn't catch a tactical command. Try saying something like 'switch to 4-4-2' or 'play attacking'.", "error": true}}
+- For player names, use fuzzy matching to find the closest match from the available lists.
+- The "feedback" field is ALWAYS required.
+- Return ONLY the JSON, no markdown, no code fences, no extra text."""
+
+    try:
+        client = genai.Client()
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+        )
+
+        result_text = response.text.strip()
+        # Clean up any markdown artifacts
+        if result_text.startswith("```"):
+            result_text = result_text.split("\n", 1)[1] if "\n" in result_text else result_text[3:]
+        if result_text.endswith("```"):
+            result_text = result_text[:-3]
+        result_text = result_text.strip()
+
+        try:
+            parsed = json.loads(result_text)
+        except json.JSONDecodeError:
+            parsed = {
+                "feedback": "I had trouble understanding that. Try saying something like 'change to 4-4-2' or 'play defensive'.",
+                "error": True
+            }
+
+        return JSONResponse(content={
+            "success": True,
+            "actions": parsed,
+            "transcript": request.transcript,
+        })
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Voice command parsing failed: {str(e)}"
+        )
+
+
+# ──────────────────────────────────────────────────────────────
 # Frontend Serving
 # ──────────────────────────────────────────────────────────────
 
