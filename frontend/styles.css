@@ -76,13 +76,34 @@ html {
 body {
   font-family: var(--font);
   background: var(--bg-primary);
-  background-image:
-    radial-gradient(ellipse 80% 50% at 50% 0%, rgba(0, 230, 118, 0.06) 0%, transparent 60%),
-    radial-gradient(ellipse 60% 40% at 80% 100%, rgba(66, 165, 245, 0.04) 0%, transparent 50%);
   color: var(--text-primary);
   min-height: 100vh;
   overflow-x: hidden;
   line-height: 1.6;
+}
+
+/* Animated mesh gradient background */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse 60% 50% at 20% 20%, rgba(0, 230, 118, 0.07) 0%, transparent 60%),
+    radial-gradient(ellipse 50% 40% at 80% 30%, rgba(66, 165, 245, 0.05) 0%, transparent 55%),
+    radial-gradient(ellipse 40% 50% at 60% 80%, rgba(255, 215, 0, 0.03) 0%, transparent 50%),
+    radial-gradient(ellipse 70% 40% at 30% 70%, rgba(171, 71, 188, 0.03) 0%, transparent 50%);
+  background-size: 400% 400%;
+  animation: meshDrift 20s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes meshDrift {
+  0%   { background-position: 0% 0%, 100% 0%, 100% 100%, 0% 100%; }
+  25%  { background-position: 100% 50%, 0% 50%, 50% 0%, 50% 100%; }
+  50%  { background-position: 100% 100%, 0% 100%, 0% 0%, 100% 0%; }
+  75%  { background-position: 50% 100%, 50% 0%, 100% 50%, 0% 50%; }
+  100% { background-position: 0% 0%, 100% 0%, 100% 100%, 0% 100%; }
 }
 
 /* ── Particle Canvas ── */
@@ -123,6 +144,18 @@ body {
   max-width: 1280px;
   margin: 0 auto;
   padding: var(--space-2xl) var(--space-lg);
+  transition: opacity 0.4s var(--ease), transform 0.4s var(--ease);
+}
+
+.section.section-enter {
+  opacity: 0;
+  transform: translateY(24px);
+}
+
+.section.section-exit {
+  opacity: 0;
+  transform: translateY(-16px);
+  pointer-events: none;
 }
 
 .section-header {
@@ -134,11 +167,18 @@ body {
   font-size: 2rem;
   font-weight: 800;
   letter-spacing: -0.02em;
-  background: linear-gradient(135deg, var(--text-primary), var(--accent-green));
+  background: linear-gradient(90deg, var(--text-primary) 0%, var(--accent-green) 35%, #ffffff 50%, var(--accent-green) 65%, var(--text-primary) 100%);
+  background-size: 200% 100%;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
   margin-bottom: var(--space-xs);
+  animation: textShimmer 5s ease-in-out infinite;
+}
+
+@keyframes textShimmer {
+  0%   { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
 }
 
 .section-subtitle {
@@ -679,6 +719,7 @@ body {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: var(--space-lg);
+  perspective: 1000px;
 }
 
 /* Skeleton loading */
@@ -746,10 +787,30 @@ body {
   pointer-events: none;
 }
 
+.match-card {
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
 .match-card:hover {
-  transform: translateY(-6px) scale(1.02);
   border-color: var(--accent-green);
   box-shadow: 0 16px 40px rgba(0, 230, 118, 0.15), 0 0 0 1px rgba(0, 230, 118, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Specular shine overlay on match cards */
+.card-shine {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-lg);
+  background: radial-gradient(circle at var(--shine-x, 50%) var(--shine-y, 50%), rgba(255,255,255,0.06) 0%, transparent 60%);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  z-index: 3;
+}
+
+.match-card:hover .card-shine {
+  opacity: 1;
 }
 
 .match-card:hover::before {
@@ -1341,6 +1402,24 @@ body {
 @keyframes glowShift {
   0%, 100% { background-position: 0% 50%; }
   50% { background-position: 100% 50%; }
+}
+
+/* Button ripple effect */
+.btn-ripple {
+  position: absolute;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  transform: scale(0);
+  animation: rippleExpand 0.65s ease-out forwards;
+  pointer-events: none;
+  z-index: 5;
+}
+
+@keyframes rippleExpand {
+  to {
+    transform: scale(4);
+    opacity: 0;
+  }
 }
 
 /* Pulsing idle state */
@@ -2049,10 +2128,35 @@ body {
 }
 
 .score-vs {
-  font-size: 1rem;
+  font-size: 1.2rem;
   font-weight: 900;
   color: var(--text-muted);
-  padding: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
+  position: relative;
+}
+
+.score-vs::before,
+.score-vs::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 2px;
+  height: 30px;
+  background: linear-gradient(180deg, var(--accent-green), transparent);
+}
+
+.score-vs::before { top: -20px; }
+.score-vs::after { bottom: -20px; background: linear-gradient(0deg, var(--accent-green), transparent); }
+
+/* Animated score number glow */
+.score-teams .score-num {
+  transition: text-shadow 0.3s ease;
+}
+
+.simulated-side .score-num {
+  color: var(--accent-green);
+  text-shadow: 0 0 20px rgba(0, 230, 118, 0.3);
 }
 
 /* Timeline container */
@@ -2244,39 +2348,59 @@ body {
 }
 
 /* ═══════════════════════════════════════════
-   ANIMATIONS — Entrance
+   ANIMATIONS — Scroll Reveal System
    ═══════════════════════════════════════════ */
-@keyframes fadeInUp {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.reveal {
+  opacity: 0;
+  transform: translateY(32px);
+  transition: opacity 0.7s var(--ease), transform 0.7s var(--ease);
 }
 
-.match-card {
-  animation: fadeInUp 0.5s var(--ease) backwards;
+.reveal.visible {
+  opacity: 1;
+  transform: translateY(0);
 }
 
-.match-card:nth-child(1) { animation-delay: 0.1s; }
-.match-card:nth-child(2) { animation-delay: 0.2s; }
-.match-card:nth-child(3) { animation-delay: 0.3s; }
-.match-card:nth-child(4) { animation-delay: 0.4s; }
-.match-card:nth-child(5) { animation-delay: 0.5s; }
-.match-card:nth-child(6) { animation-delay: 0.6s; }
+/* Staggered delays for grouped reveals */
+.reveal.stagger-1 { transition-delay: 0.08s; }
+.reveal.stagger-2 { transition-delay: 0.16s; }
+.reveal.stagger-3 { transition-delay: 0.24s; }
+.reveal.stagger-4 { transition-delay: 0.32s; }
+.reveal.stagger-5 { transition-delay: 0.40s; }
+.reveal.stagger-6 { transition-delay: 0.48s; }
+.reveal.stagger-7 { transition-delay: 0.56s; }
+.reveal.stagger-8 { transition-delay: 0.64s; }
 
-.control-group {
-  animation: fadeInUp 0.4s var(--ease) backwards;
+/* Scale variant for cards */
+.reveal-scale {
+  opacity: 0;
+  transform: scale(0.92) translateY(20px);
+  transition: opacity 0.6s var(--ease), transform 0.6s var(--ease);
 }
 
-.control-group:nth-child(1) { animation-delay: 0.1s; }
-.control-group:nth-child(2) { animation-delay: 0.15s; }
-.control-group:nth-child(3) { animation-delay: 0.2s; }
-.control-group:nth-child(4) { animation-delay: 0.25s; }
-.control-group:nth-child(5) { animation-delay: 0.3s; }
+.reveal-scale.visible {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+}
+
+/* Slide-in from left/right */
+.reveal-left {
+  opacity: 0;
+  transform: translateX(-40px);
+  transition: opacity 0.6s var(--ease), transform 0.6s var(--ease);
+}
+
+.reveal-right {
+  opacity: 0;
+  transform: translateX(40px);
+  transition: opacity 0.6s var(--ease), transform 0.6s var(--ease);
+}
+
+.reveal-left.visible,
+.reveal-right.visible {
+  opacity: 1;
+  transform: translateX(0);
+}
 
 /* ═══════════════════════════════════════════
    COMPACT TACTICAL HUB PANEL STYLES
